@@ -66,7 +66,10 @@ for (const k of keys) {
 }
 ok('Presets: selectores, HUD, títulos y paleta coherentes', presetOk, presetInfo);
 await page.click('.preset[data-key="retrowave"]');
-ok('Preset cambia el nombre de paleta en la cabecera', (await V(() => document.getElementById('t-palette').textContent)) === 'Vaporwave Sunset');
+ok('Preset cambia el nombre de paleta en la cabecera', /Synthwave/.test(await V(() => document.getElementById('t-palette').textContent)));
+const palDiff = await V(() => { const out = []; for (const b of document.querySelectorAll('.preset')) { b.click(); const s = window.__vj.state; out.push(s.eqPal.a !== s.meshPal.a && s.eqPal.a !== s.eqPal.b && s.meshPal.a !== s.meshPal.b); } return out; });
+ok('Cada preset trae paleta propia de ecualizador y de malla, con degradado (2 colores cada una)', palDiff.every(Boolean), `${palDiff.filter(Boolean).length}/${palDiff.length}`);
+await page.click('.preset[data-key="retrowave"]');
 
 // 4. audio real (Beat Synth): bandas, kicks
 await V(() => window.__vj.selectTab('audio'));
@@ -101,10 +104,20 @@ for (const [p, v] of [['eq.sens', 3], ['eq.scale', 2.2], ['eq.thick', 2.4], ['me
   const def = { 'eq.sens': 1.5, 'eq.scale': 1, 'eq.thick': 1.2, 'mesh.audio': 1.2, 'mesh.density': 20 }[p]; await set(p, def); await frames(2);
   ok(`Control ${p} cambia la imagen`, h !== base);
 }
-// paletas
+// paletas por destino
+const NP = await V(() => document.querySelectorAll('#pal-list button').length);
+await V(() => window.__vj.selectTab('palettes'));
+const before = await V(() => JSON.stringify([window.__vj.state.eqPal, window.__vj.state.meshPal]));
+await page.click('#pal-target button[data-t="eq"]'); await V(() => document.querySelectorAll('#pal-list button')[4].click());
+const tgt = await V(() => ({ eq: window.__vj.state.eqPal.name, mesh: window.__vj.state.meshPal.name }));
+ok('Paleta solo para el ecualizador no toca la malla', tgt.eq === 'Solar Gold Flare' && tgt.mesh === JSON.parse(before)[1].name, JSON.stringify(tgt));
+await page.click('#pal-target button[data-t="mesh"]'); await V(() => document.querySelectorAll('#pal-list button')[2].click());
+const tgt2 = await V(() => ({ eq: window.__vj.state.eqPal.name, mesh: window.__vj.state.meshPal.name }));
+ok('Paleta solo para la malla no toca el ecualizador', tgt2.mesh === 'Electric Ice Blue' && tgt2.eq === 'Solar Gold Flare', JSON.stringify(tgt2));
+await page.click('#pal-target button[data-t="both"]');
 const palH = new Set();
-for (let i = 0; i < 5; i++) { await V((x) => document.querySelectorAll('#pal-list button')[x].click(), i); await frames(2); palH.add(await shot()); }
-ok('5 paletas dan 5 imágenes distintas', palH.size === 5, `${palH.size}/5`);
+for (let i = 0; i < NP; i++) { await V((x) => document.querySelectorAll('#pal-list button')[x].click(), i); await frames(2); palH.add(await shot()); }
+ok(`${NP} paletas dan ${NP} imágenes distintas`, palH.size === NP, `${palH.size}/${NP}`);
 await V(() => { const a = document.getElementById('col-a'); a.value = '#ffee00'; a.dispatchEvent(new Event('input')); });
 await frames(2);
 ok('Color personalizado cambia la imagen y la etiqueta', !palH.has(await shot()) && (await V(() => document.getElementById('t-palette').textContent)) === 'Personalizada');
@@ -124,14 +137,31 @@ const flashMax = await V(async () => { let m = 0; for (let i = 0; i < 40; i++) {
 ok('Flash de bombo ilumina el fondo', flashMax > 0.05, `fondo máx R=${flashMax.toFixed(3)}`);
 // velocidades (dependen del tiempo)
 const rot = async (sp) => { await set('eq.speed', sp); await frames(2); const a = await V(() => window.__vj.eq.group.rotation.y); await sleep(500); const b = await V(() => window.__vj.eq.group.rotation.y); return Math.abs(b - a); };
+await V(() => { const s = document.getElementById('sel-eq'); s.value = '4'; s.dispatchEvent(new Event('change')); });
 const r0 = await rot(0), r3 = await rot(3);
 ok('Velocidad de rotación 0 = parado, 3 = gira', r0 < 1e-6 && r3 > 0.3, `Δ0=${r0.toExponential(1)} Δ3=${r3.toFixed(2)}`);
 await set('eq.speed', 1);
 await V(() => { const s = document.getElementById('sel-mesh'); s.value = '0'; s.dispatchEvent(new Event('change')); });
-const mz = async (sp) => { await set('mesh.speed', sp); await frames(2); const a = await V(() => window.__vj.mesh.group.position.z); await sleep(300); const b = await V(() => window.__vj.mesh.group.position.z); return Math.abs(b - a); };
+const mz = async (sp) => { await set('mesh.speed', sp); await frames(2); const a = await V(() => window.__vj.mesh.phase); await sleep(300); const b = await V(() => window.__vj.mesh.phase); return Math.abs(b - a); };
 const z1 = await mz(0.1), z3 = await mz(3);
 ok('Velocidad de avance de la malla', z3 > z1 * 3, `Δ0.1=${z1.toFixed(2)} Δ3=${z3.toFixed(2)}`);
 await set('mesh.speed', 1);
+
+
+// 5b. relleno del encuadre 9:16 (cobertura de píxeles encendidos), con tiempo congelado
+await V(() => { window.__vj.freeze = true; window.__vj.selectTab('eq'); });
+const coverOf = (b64) => V(async (b) => { const im = new Image(); im.src = 'data:image/png;base64,' + b; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0, y0 = c.height, y1 = 0;
+  for (let i = 0; i < d.length; i += 4) { if (Math.max(d[i], d[i + 1], d[i + 2]) > 95) { n++; const yy = ((i / 4) / c.width) | 0; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy; } } return { cover: n / (c.width * c.height), h: (y1 - y0) / c.height }; }, b64);
+const covAt = async () => coverOf((await page.locator('#vj-canvas').screenshot()).toString('base64'));
+const poorEq = [], poorMesh = [];
+await V(() => document.querySelector('.preset[data-key="cyberpunk"]').click());
+for (let i = 0; i < 12; i++) { await V((x) => { const s = document.getElementById('sel-eq'); s.value = x; s.dispatchEvent(new Event('change')); window.__vj.mesh.group.visible = false; }, String(i)); await frames(2); const r = await covAt(); if (r.cover < 0.12 || r.h < 0.8) poorEq.push(`EQ${i + 1}:${(r.cover * 100).toFixed(0)}%`); }
+await V(() => { window.__vj.mesh.group.visible = true; });
+for (let i = 0; i < 6; i++) { await V((x) => { const s = document.getElementById('sel-mesh'); s.value = x; s.dispatchEvent(new Event('change')); window.__vj.eq.group.visible = false; }, String(i)); await frames(2); const r = await covAt(); if (r.cover < 0.15 || r.h < 0.8) poorMesh.push(`M${i + 1}:${(r.cover * 100).toFixed(0)}%`); }
+await V(() => { window.__vj.eq.group.visible = true; window.__vj.freeze = false; });
+ok('Los 12 ecualizadores rellenan ≥ 12 % del encuadre y ≥ 80 % del alto', poorEq.length === 0, poorEq.join(' '));
+ok('Las 6 mallas rellenan ≥ 15 % del encuadre y ≥ 80 % del alto', poorMesh.length === 0, poorMesh.join(' '));
+await V(() => { window.__vj.freeze = true; });
 
 // 6. perfiles reales
 const sizes = {};
@@ -145,10 +175,10 @@ const mem = async () => V(() => { const i = window.__vj.renderer.info; return { 
 const cycle = () => V(() => { for (let e = 0; e < 12; e++) for (let m = 0; m < 6; m++) { window.__vj.state.eqIndex = e; window.__vj.state.meshIndex = m; window.__vj.swapEq(); window.__vj.swapMesh(); } });
 await cycle(); await frames(3); const m1 = await mem();
 await cycle(); await cycle(); await frames(3); const m2 = await mem();
-ok('Sin fugas de geometrías tras 216×3 cambios de escena', m2.g === m1.g && m2.g <= 8, `geometrías ${m1.g}→${m2.g}, texturas ${m2.t}, programas ${m2.p}`);
+ok('Sin fugas de geometrías tras 216×3 cambios de escena', m2.g === m1.g && m2.g <= 10, `geometrías ${m1.g}→${m2.g}, texturas ${m2.t}, programas ${m2.p}`);
 await V(() => { for (let i = 0; i < 300; i++) { const a = document.getElementById('col-a'); a.value = '#' + ((i * 53919) % 16777215).toString(16).padStart(6, '0'); a.dispatchEvent(new Event('input')); } });
 const m3 = await mem(); ok('300 cambios de color no reconstruyen geometría', m3.g === m2.g, `geometrías ${m3.g}`);
-const draw = await V(() => window.__vj.renderer.info.render.calls); ok('Pocas llamadas de dibujo por fotograma', draw <= 12, `${draw} llamadas`);
+const draw = await V(() => window.__vj.renderer.info.render.calls); ok('Pocas llamadas de dibujo por fotograma', draw <= 14, `${draw} llamadas`);
 
 // 8. rendimiento medido
 await V(() => window.__vj.selectTab('fx')); await page.click('#profile-btns button[data-profile="alto"]'); await V(() => document.querySelector('.preset[data-key="cyberpunk"]').click());

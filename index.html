@@ -110,14 +110,19 @@
       <section id="panel-palettes" class="panel" hidden>
         <div class="card">
           <h2>Paletas de color neón</h2>
-          <p class="hint">Iluminación y degradado 3D:</p>
+          <p class="hint">Cada elemento tiene su propia paleta (degradado de un color a otro). Elige a quién se aplica:</p>
+          <div class="grid3" id="pal-target">
+            <button class="btn sm" data-t="eq" type="button">Ecualizador</button>
+            <button class="btn sm" data-t="mesh" type="button">Malla</button>
+            <button class="btn sm on" data-t="both" type="button">Ambos</button>
+          </div>
           <div id="pal-list" class="pal"></div>
         </div>
         <div class="card">
-          <h3>Personalización directa</h3>
+          <h3 id="custom-title">Personalización directa</h3>
           <div class="grid2">
-            <label class="ctl"><span>Color principal</span><input type="color" id="col-a" value="#00ffcc"></label>
-            <label class="ctl"><span>Color secundario</span><input type="color" id="col-b" value="#ff007f"></label>
+            <label class="ctl"><span>Color inicial</span><input type="color" id="col-a" value="#00ffcc"></label>
+            <label class="ctl"><span>Color final</span><input type="color" id="col-b" value="#ff007f"></label>
           </div>
         </div>
       </section>

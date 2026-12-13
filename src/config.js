@@ -11,20 +11,28 @@ export const MESH_NAMES = [
 ];
 
 export const PALETTES = [
-  { name: 'Cyberpunk Neón', a: '#00ffcc', b: '#ff007f', bg: '#07070e' },
-  { name: 'Vaporwave Sunset', a: '#ff0055', b: '#7a00ff', bg: '#0c0014' },
-  { name: 'Electric Ice Blue', a: '#00f0ff', b: '#7000ff', bg: '#020814' },
-  { name: 'Acid Toxic Green', a: '#39ff14', b: '#00ffff', bg: '#021404' },
-  { name: 'Solar Gold Flare', a: '#ffaa00', b: '#ff0033', bg: '#140600' }
+  { name: 'Cyberpunk Neón', a: '#00ffd5', b: '#ff0090' },
+  { name: 'Vaporwave Sunset', a: '#ff2d6f', b: '#8a2cff' },
+  { name: 'Electric Ice Blue', a: '#00e5ff', b: '#6a3dff' },
+  { name: 'Acid Toxic Green', a: '#b6ff00', b: '#00ffc8' },
+  { name: 'Solar Gold Flare', a: '#ffd000', b: '#ff2a00' },
+  { name: 'Fuego y Hielo', a: '#ff5a00', b: '#00d4ff' }
 ];
 
+// Cada preset lleva una paleta propia para el ecualizador y otra para la malla (degradado a → b).
 export const PRESETS = [
-  { key: 'cyberpunk', name: 'Cyberpunk Club', desc: 'Radial 3D + túnel rejilla + neón cian/rosa', c: '#00ffcc', eq: 0, mesh: 0, pal: 0 },
-  { key: 'retrowave', name: 'Synthwave Grid', desc: 'Suelo 3D + terreno ondulado + hot pink', c: '#ff4d94', eq: 7, mesh: 3, pal: 1 },
-  { key: 'abyss', name: 'Deep Void', desc: 'Toroide 3D + campo de partículas + deep purple', c: '#a855f7', eq: 5, mesh: 4, pal: -1, a: '#9d00ff', b: '#00f0ff', label: 'Deep Purple' },
-  { key: 'toxic', name: 'Toxic Rave', desc: 'Flor de Fourier + caleidoscopio + acid green', c: '#34d399', eq: 10, mesh: 2, pal: 3 },
-  { key: 'gold', name: 'Golden Energy', desc: 'Cubo espectral + laberinto + gold ember', c: '#fbbf24', eq: 9, mesh: 5, pal: 4 },
-  { key: 'hyperdrive', name: 'Hyperdrive', desc: 'Hélice + túnel de anillos + ice blue', c: '#60a5fa', eq: 4, mesh: 1, pal: 2 }
+  { key: 'cyberpunk', name: 'Cyberpunk Club', desc: 'Radial 3D + túnel de rejilla + neón cian/rosa', eq: 0, mesh: 0,
+    ep: { name: 'Neón cian-rosa', a: '#00ffd5', b: '#ff0090' }, mp: { name: 'Túnel violeta-azul', a: '#7a2cff', b: '#00b7ff' } },
+  { key: 'retrowave', name: 'Synthwave Grid', desc: 'Suelo 3D + valle ondulado + rosa y naranja', eq: 7, mesh: 3,
+    ep: { name: 'Synthwave rosa-naranja', a: '#ff2d95', b: '#ffb000' }, mp: { name: 'Valle púrpura-cian', a: '#8a2cff', b: '#00e5ff' } },
+  { key: 'abyss', name: 'Deep Void', desc: 'Toroide 3D + campo de cubos + violeta profundo', eq: 5, mesh: 4,
+    ep: { name: 'Violeta-cian', a: '#b400ff', b: '#00f0ff' }, mp: { name: 'Abismo azul-magenta', a: '#3a1cff', b: '#ff00c8' } },
+  { key: 'toxic', name: 'Toxic Rave', desc: 'Flor de Fourier + cristales + verde ácido', eq: 10, mesh: 2,
+    ep: { name: 'Ácido verde-lima', a: '#39ff14', b: '#f2ff00' }, mp: { name: 'Cristal turquesa-azul', a: '#00ffd0', b: '#0a5cff' } },
+  { key: 'gold', name: 'Golden Energy', desc: 'Cubo espectral + laberinto + oro y brasas', eq: 9, mesh: 5,
+    ep: { name: 'Oro-rojo', a: '#ffd000', b: '#ff2a00' }, mp: { name: 'Brasa naranja-magenta', a: '#ff7a00', b: '#d4005a' } },
+  { key: 'hyperdrive', name: 'Hyperdrive', desc: 'Doble hélice + túnel de anillos + azul hielo', eq: 4, mesh: 1,
+    ep: { name: 'Hielo cian-violeta', a: '#00e0ff', b: '#7a5cff' }, mp: { name: 'Anillos azul-blanco', a: '#1a6bff', b: '#bff6ff' } }
 ];
 
 // Perfiles: escala de resolución de la vista previa, tope de FPS y densidad de geometría.
@@ -39,8 +47,9 @@ export const EXPORT = { width: 720, height: 1280 };
 
 export function defaultState() {
   return {
-    eqIndex: 0, meshIndex: 0, paletteIndex: 0, paletteName: PALETTES[0].name,
-    a: PALETTES[0].a, b: PALETTES[0].b,
+    eqIndex: 0, meshIndex: 0, palTarget: 'both',
+    eqPal: { name: PRESETS[0].ep.name, a: PRESETS[0].ep.a, b: PRESETS[0].ep.b },
+    meshPal: { name: PRESETS[0].mp.name, a: PRESETS[0].mp.a, b: PRESETS[0].mp.b },
     profile: 'equilibrado',
     fft: 2048,
     fx: { glow: true, flash: true, cam: true },

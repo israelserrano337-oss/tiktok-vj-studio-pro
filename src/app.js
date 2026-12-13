@@ -4,9 +4,10 @@ import { EQ_NAMES, MESH_NAMES, PALETTES, PRESETS, PROFILES, EXPORT, defaultState
 import { AudioEngine } from './audio.js';
 import { SceneKit, buildEq, buildMesh } from './scenes.js';
 import { Recorder, supportedFormats } from './export.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 const $ = (id) => document.getElementById(id);
-const STORE = 'tiktok-vj-studio-state-v2';
+const STORE = 'tiktok-vj-studio-state-v3';
 
 /* ---------------- estado ---------------- */
 function loadState() {
@@ -15,8 +16,9 @@ function loadState() {
     const o = JSON.parse(localStorage.getItem(STORE) || '{}');
     const num = (v, lo, hi, d) => (typeof v === 'number' && isFinite(v) ? clamp(v, lo, hi) : d);
     s.eqIndex = Math.round(num(o.eqIndex, 0, 11, 0)); s.meshIndex = Math.round(num(o.meshIndex, 0, 5, 0));
-    if (/^#[0-9a-f]{6}$/i.test(o.a)) s.a = o.a; if (/^#[0-9a-f]{6}$/i.test(o.b)) s.b = o.b;
-    if (typeof o.paletteName === 'string') s.paletteName = o.paletteName.slice(0, 40);
+    const hex = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+    for (const k of ['eqPal', 'meshPal']) if (hex(o[k]?.a) && hex(o[k]?.b)) s[k] = { name: String(o[k].name || 'Personalizada').slice(0, 40), a: o[k].a, b: o[k].b };
+    if (['eq', 'mesh', 'both'].includes(o.palTarget)) s.palTarget = o.palTarget;
     if (PROFILES[o.profile]) s.profile = o.profile;
     if ([512, 1024, 2048, 4096].includes(o.fft)) s.fft = o.fft;
     for (const k of ['glow', 'flash', 'cam']) if (typeof o.fx?.[k] === 'boolean') s.fx[k] = o.fx[k];
@@ -50,7 +52,7 @@ try {
   throw e;
 }
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.NoToneMapping;   // ACES lavaba los colores neón
 renderer.setPixelRatio(1);
 
 const scene = new THREE.Scene();
@@ -58,10 +60,14 @@ const bgCol = new THREE.Color(), flashCol = new THREE.Color(0x2a0055);
 scene.fog = new THREE.FogExp2(0x040408, 0.012);
 const camera = new THREE.PerspectiveCamera(60, EXPORT.width / EXPORT.height, 0.1, 400);
 camera.position.set(0, 0, 14);
-const ambient = new THREE.AmbientLight(0xffffff, 0.6 * Math.PI);
-const pL1 = new THREE.PointLight(0xffffff, 4 * Math.PI, 60, 1); pL1.position.set(5, 8, 12);
-const pL2 = new THREE.PointLight(0xffffff, 3 * Math.PI, 60, 1); pL2.position.set(-5, -8, -5);
-scene.add(ambient, pL1, pL2);
+const ambient = new THREE.AmbientLight(0xffffff, 0.18 * Math.PI);
+const hemi = new THREE.HemisphereLight(0xcfd8ff, 0x1a1030, 0.3 * Math.PI);
+const key = new THREE.DirectionalLight(0xffffff, 0.7 * Math.PI); key.position.set(4, 10, 12);
+const pL1 = new THREE.PointLight(0xffffff, 3 * Math.PI, 45, 1); pL1.position.set(6, 4, 8);      // color del ecualizador
+const pL2 = new THREE.PointLight(0xffffff, 4 * Math.PI, 70, 1); pL2.position.set(0, 0, -6);     // color de la malla
+scene.add(ambient, hemi, key, pL1, pL2);
+// entorno de estudio: da reflejos y volumen a los metales (se genera una vez y se libera)
+{ const pm = new THREE.PMREMGenerator(renderer), env = new RoomEnvironment(); scene.environment = pm.fromScene(env, 0.04).texture; scene.environmentIntensity = 0.2; env.dispose(); pm.dispose(); }
 const kit = new SceneKit(scene);
 
 const recorder = new Recorder();
@@ -77,13 +83,17 @@ function applyScale() {
   $('hud-res').textContent = recorder.active ? `GRABANDO ${w} × ${h}` : `${w} × ${h} (9:16)`;
 }
 
+const palText = () => (state.eqPal.name === state.meshPal.name ? state.eqPal.name : `${state.eqPal.name} + ${state.meshPal.name}`);
 function applyColors() {
-  kit.setColors(state.a, state.b, state.fx.glow);
-  pL1.color.set(state.a); pL2.color.set(state.b);
-  bgCol.set(state.a).multiplyScalar(0.05);
-  $('t-palette').textContent = state.paletteName;
-  document.querySelectorAll('#pal-list button').forEach((b, i) => b.classList.toggle('on', state.paletteName === PALETTES[i].name));
-  $('col-a').value = state.a; $('col-b').value = state.b;
+  kit.setPalettes(state.eqPal, state.meshPal, state.fx.glow);
+  pL1.color.set(state.eqPal.b); pL2.color.set(state.meshPal.a);
+  bgCol.set(state.meshPal.a).multiplyScalar(0.045);
+  $('t-palette').textContent = palText();
+  const tg = state.palTarget === 'both' ? ['eqPal', 'meshPal'] : [state.palTarget === 'eq' ? 'eqPal' : 'meshPal'];
+  document.querySelectorAll('#pal-list button').forEach((bt, i) => bt.classList.toggle('on', tg.every((k) => state[k].name === PALETTES[i].name)));
+  document.querySelectorAll('#pal-target button').forEach((bt) => bt.classList.toggle('on', bt.dataset.t === state.palTarget));
+  $('col-a').value = state[tg[0]].a; $('col-b').value = state[tg[0]].b;
+  $('custom-title').textContent = 'Personalización directa · ' + (state.palTarget === 'both' ? 'ambos' : state.palTarget === 'eq' ? 'ecualizador' : 'malla');
 }
 let eqBuilt = null, meshBuilt = null;
 function swapEq() {
@@ -95,16 +105,16 @@ function swapEq() {
 }
 function swapMesh() {
   if (meshBuilt) { scene.remove(meshBuilt.group); meshBuilt.dispose(); }
-  meshBuilt = buildMesh(kit, state.meshIndex, state.mesh.density, prof()); scene.add(meshBuilt.group);
+  meshBuilt = buildMesh(kit, state.meshIndex, state.mesh.density, prof()); kit.activeMesh = meshBuilt; scene.add(meshBuilt.group);
   $('sel-mesh').value = String(state.meshIndex);
   $('mesh-title').textContent = `Controles: ${MESH_NAMES[state.meshIndex]}`;
   $('hud-mesh').textContent = `Malla: ${MESH_NAMES[state.meshIndex]}`;
 }
 
 /* ---------------- bucle ---------------- */
-const ctxEq = { t: 0, dt: 0, bands: audio.bands, bass: 0, mids: 0, treble: 0, sens: 1, scale: 1, thick: 1, speed: 1 };
-const ctxMesh = { t: 0, dt: 0, bass: 0, speed: 1, react: 0 };
-let tAbs = 0, last = performance.now(), flash = 0, camDirty = true;
+const ctxEq = { t: 0, te: 0, dt: 0, bands: audio.bands, bass: 0, mids: 0, treble: 0, sens: 1, scale: 1, thick: 1, speed: 1 };
+const ctxMesh = { t: 0, tm: 0, dt: 0, bass: 0, speed: 1, react: 0 };
+let tAbs = 0, eqT = 0, meshT = 0, last = performance.now(), flash = 0, camDirty = true;
 let fpsFrames = 0, fpsT = last, uiT = 0, recFrames = 0;
 const stats = { fps: 0, frames: 0, kicks: 0, recFps: 0 };
 const meters = { bass: $('m-bass'), mids: $('m-mids'), treble: $('m-treble') };
@@ -118,7 +128,7 @@ function frame(now) {
   if (now - last < 1000 / cap - 2) return;
   const fz = window.__vj && window.__vj.freeze;   // solo en pruebas: congela tiempo y análisis
   const dt = fz ? 0 : Math.min((now - last) / 1000, 0.1);
-  last = now; tAbs += dt; stats.frames++;
+  last = now; tAbs += dt; eqT += dt * state.eq.speed; meshT += dt * state.mesh.speed; stats.frames++;
 
   if (!fz) audio.analyze(dt, now);
   if (audio.kick) { stats.kicks++; if (state.fx.flash) flash = 1; kickTxtUntil = now + 160; }
@@ -129,14 +139,14 @@ function frame(now) {
   const bg = scene.background || (scene.background = new THREE.Color());
   bg.copy(bgCol).lerp(flashCol, flash * 0.8); scene.fog.color.copy(bg);
   const gl = state.fx.glow ? 1 : 0.5;
-  ambient.intensity = (0.6 + flash * 0.6) * Math.PI; pL1.intensity = 4 * Math.PI * gl * (1 + flash * 0.8); pL2.intensity = 3 * Math.PI * gl;
+  ambient.intensity = (0.18 + flash * 0.6) * Math.PI; key.intensity = 0.7 * Math.PI * (0.6 + gl * 0.4); pL1.intensity = 3 * Math.PI * gl * (1 + flash * 0.8); pL2.intensity = 4 * Math.PI * gl * (1 + flash * 0.5);
 
   if (state.fx.cam) { camera.position.set(Math.sin(tAbs * 0.5) * 1.5, Math.cos(tAbs * 0.3) * 1.2, 14); camera.lookAt(0, 0, 0); camDirty = true; }
   else if (camDirty) { camera.position.set(0, 0, 14); camera.lookAt(0, 0, 0); camDirty = false; }
 
-  Object.assign(ctxEq, { t: tAbs, dt, bass: audio.bass, mids: audio.mids, treble: audio.treble, sens: state.eq.sens, scale: state.eq.scale, thick: state.eq.thick, speed: state.eq.speed });
+  Object.assign(ctxEq, { t: tAbs, te: eqT, dt, bass: audio.bass, mids: audio.mids, treble: audio.treble, sens: state.eq.sens, scale: state.eq.scale, thick: state.eq.thick, speed: state.eq.speed });
   eqBuilt.update(ctxEq);
-  ctxMesh.t = tAbs; ctxMesh.dt = dt; ctxMesh.bass = audio.bass; ctxMesh.speed = state.mesh.speed; ctxMesh.react = audio.bass * state.mesh.audio;
+  ctxMesh.t = tAbs; ctxMesh.tm = meshT; ctxMesh.dt = dt; ctxMesh.bass = audio.bass; ctxMesh.speed = state.mesh.speed; ctxMesh.react = audio.bass * state.mesh.audio;
   meshBuilt.update(ctxMesh);
 
   renderer.render(scene, camera);
@@ -172,15 +182,16 @@ $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button[
 // presets
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 for (const p of PRESETS) {
-  const btn = mk('button', 'preset'); btn.type = 'button'; btn.dataset.key = p.key; btn.style.setProperty('--c', p.c);
-  btn.append(mk('b', '', p.name), mk('span', '', p.desc)); $('preset-grid').append(btn);
+  const btn = mk('button', 'preset'); btn.type = 'button'; btn.dataset.key = p.key;
+  btn.style.setProperty('--ga', p.ep.a); btn.style.setProperty('--gb', p.ep.b); btn.style.setProperty('--ma', p.mp.a); btn.style.setProperty('--mb', p.mp.b);
+  btn.append(mk('b', '', p.name), mk('span', '', p.desc), mk('div', 'bars'));
+  const bars = btn.lastChild; bars.append(mk('i', 'g1'), mk('i', 'g2')); $('preset-grid').append(btn);
 }
 $('preset-grid').addEventListener('click', (e) => {
   const btn = e.target.closest('.preset'); if (!btn) return;
   const p = PRESETS.find((x) => x.key === btn.dataset.key);
   state.eqIndex = p.eq; state.meshIndex = p.mesh;
-  if (p.pal >= 0) { const pl = PALETTES[p.pal]; state.a = pl.a; state.b = pl.b; state.paletteName = pl.name; }
-  else { state.a = p.a; state.b = p.b; state.paletteName = p.label || 'Personalizada'; }
+  state.eqPal = { ...p.ep }; state.meshPal = { ...p.mp };
   document.querySelectorAll('.preset').forEach((x) => x.classList.toggle('on', x === btn));
   applyColors(); swapEq(); swapMesh(); persist();
   toast('Preset cargado', p.name);
@@ -192,18 +203,22 @@ $('sel-mesh').innerHTML = MESH_NAMES.map((n, i) => `<option value="${i}">${n}</o
 $('sel-eq').addEventListener('change', (e) => { state.eqIndex = Number(e.target.value); swapEq(); persist(); });
 $('sel-mesh').addEventListener('change', (e) => { state.meshIndex = Number(e.target.value); swapMesh(); persist(); });
 
-// paletas
+// paletas por destino
+const targets = () => (state.palTarget === 'both' ? ['eqPal', 'meshPal'] : [state.palTarget === 'eq' ? 'eqPal' : 'meshPal']);
 PALETTES.forEach((p, i) => {
   const btn = mk('button'); btn.type = 'button'; btn.dataset.i = i;
   const sw = mk('span', 'sw'); for (const c of [p.a, p.b]) { const d = mk('i'); d.style.background = c; sw.append(d); }
-  btn.append(mk('span', '', `${i + 1}. ${p.name}`), sw); $('pal-list').append(btn);
+  const grad = mk('span', 'gradbar'); grad.style.setProperty('--ga', p.a); grad.style.setProperty('--gb', p.b);
+  btn.append(mk('span', '', `${i + 1}. ${p.name}`), grad); $('pal-list').append(btn);
 });
 $('pal-list').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-i]'); if (!b) return;
   const p = PALETTES[Number(b.dataset.i)];
-  state.a = p.a; state.b = p.b; state.paletteName = p.name; applyColors(); persist(); toast('Paleta aplicada', p.name);
+  for (const k of targets()) state[k] = { name: p.name, a: p.a, b: p.b };
+  applyColors(); persist(); toast('Paleta aplicada', `${p.name} → ${state.palTarget === 'both' ? 'ecualizador y malla' : state.palTarget === 'eq' ? 'ecualizador' : 'malla'}`);
 });
-const customColor = () => { state.a = $('col-a').value; state.b = $('col-b').value; state.paletteName = 'Personalizada'; applyColors(); persist(); };
+$('pal-target').addEventListener('click', (e) => { const b = e.target.closest('button[data-t]'); if (!b) return; state.palTarget = b.dataset.t; applyColors(); persist(); });
+const customColor = () => { for (const k of targets()) state[k] = { name: 'Personalizada', a: $('col-a').value, b: $('col-b').value }; applyColors(); persist(); };
 $('col-a').addEventListener('input', customColor); $('col-b').addEventListener('input', customColor);
 
 // sliders genéricos
