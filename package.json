@@ -1,0 +1,32 @@
+{
+  "name": "tiktok-vj-studio-3d",
+  "version": "1.1.0",
+  "description": "TikTok VJ Studio Pro: visuales 3D reactivos al audio para vídeos verticales 9:16",
+  "author": "Israel",
+  "main": "main.js",
+  "type": "commonjs",
+  "scripts": {
+    "dev": "vite build && electron .",
+    "build": "vite build",
+    "start": "electron .",
+    "test:e2e": "vite build && node scripts/e2e.mjs",
+    "dist": "vite build && electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "three": "^0.187.0",
+    "vite": "*"
+  },
+  "build": {
+    "appId": "com.electron.tiktok-vj-studio-3d",
+    "electronLanguages": ["es", "es-419", "en-US"],
+    "directories": { "output": "release", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "dist/**", "package.json"],
+    "asar": true,
+    "compression": "normal",
+    "win": { "target": ["nsis", "portable"] },
+    "nsis": { "oneClick": false, "perMachine": true, "allowToChangeInstallationDirectory": true, "shortcutName": "TikTok VJ Studio Pro" },
+    "portable": { "artifactName": "tiktok-vj-studio-3d-${version}-portable.exe" }
+  }
+}

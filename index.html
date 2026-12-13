@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TikTok VJ Studio Pro</title>
+<link rel="stylesheet" href="./src/styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">◆</div>
+    <div>
+      <h1>TIKTOK VJ STUDIO <span class="pro">PRO</span></h1>
+      <p>Motor 3D volumétrico · Presets y paletas</p>
+    </div>
+  </div>
+  <div class="telemetry">
+    <span class="dot" id="fps-dot"></span><span>FPS: <b id="t-fps">--</b></span>
+    <span class="sep"></span><span>Perfil: <b id="t-profile">Equilibrado</b></span>
+    <span class="sep"></span><span>Paleta: <b id="t-palette" class="acc">Cyberpunk Neón</b></span>
+  </div>
+  <button id="btn-rec" class="btn rec" type="button"><span class="recdot"></span><span id="rec-text">REC 9:16</span></button>
+</header>
+
+<div class="layout">
+  <aside class="side">
+    <nav class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-tab="presets" class="on" type="button"><i>✦</i>PRESETS</button>
+      <button role="tab" data-tab="audio" type="button"><i>♪</i>AUDIO</button>
+      <button role="tab" data-tab="eq" type="button"><i>≋</i>EQ 3D</button>
+      <button role="tab" data-tab="mesh" type="button"><i>◈</i>MALLAS</button>
+      <button role="tab" data-tab="palettes" type="button"><i>◐</i>PALETAS</button>
+      <button role="tab" data-tab="fx" type="button"><i>✧</i>EFECTOS</button>
+      <button role="tab" data-tab="export" type="button"><i>⇩</i>EXPORT</button>
+    </nav>
+
+    <div class="panels">
+      <section id="panel-presets" class="panel">
+        <div class="card">
+          <h2>Presets automáticos VJ</h2>
+          <p class="hint">Combinaciones pre-diseñadas para TikTok:</p>
+          <div class="grid2" id="preset-grid"></div>
+        </div>
+      </section>
+
+      <section id="panel-audio" class="panel" hidden>
+        <div class="card">
+          <h2>Fuente de audio <span id="audio-status" class="chip warn">Sin audio</span></h2>
+          <label class="drop">
+            <span class="big">⬆</span><b>Cargar archivo MP3 / WAV / OGG</b>
+            <input type="file" id="audio-file" accept="audio/*" hidden>
+          </label>
+          <div class="row2">
+            <button id="btn-synth" class="btn grow" type="button">Generador Beat Synth</button>
+            <button id="btn-play" class="btn ok" type="button" disabled aria-label="Reproducir o pausar">▶</button>
+          </div>
+          <div id="seek-wrap" hidden>
+            <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posición">
+            <div class="time"><span id="time-cur">0:00</span><span id="time-dur">0:00</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Análisis espectral</h3>
+          <label class="ctl"><span>Resolución FFT</span>
+            <select id="fft">
+              <option value="512">512 (bajo consumo)</option>
+              <option value="1024">1024</option>
+              <option value="2048" selected>2048 (equilibrado)</option>
+              <option value="4096">4096 (alta precisión)</option>
+            </select>
+          </label>
+          <div class="meter"><div class="mh"><span>Graves (30–150 Hz)</span><b id="mv-bass">0%</b></div><div class="mb"><i id="m-bass" class="b1"></i></div></div>
+          <div class="meter"><div class="mh"><span>Medios (150 Hz–2 kHz)</span><b id="mv-mids">0%</b></div><div class="mb"><i id="m-mids" class="b2"></i></div></div>
+          <div class="meter"><div class="mh"><span>Agudos (2–14 kHz)</span><b id="mv-treble">0%</b></div><div class="mb"><i id="m-treble" class="b3"></i></div></div>
+          <div class="kickrow"><span>Detector de bombo (kick)</span><span id="kick" class="chip">STANDBY</span></div>
+        </div>
+      </section>
+
+      <section id="panel-eq" class="panel" hidden>
+        <div class="card">
+          <h2>Los 12 ecualizadores 3D</h2>
+          <p class="hint">Estructura sólida tridimensional activa:</p>
+          <select id="sel-eq" aria-label="Ecualizador"></select>
+        </div>
+        <div class="card">
+          <h3 id="eq-title">Controles</h3>
+          <label class="ctl"><span>Sensibilidad de audio</span><output data-out="eq.sens"></output><input type="range" data-bind="eq.sens" min="0.2" max="3" step="0.1" data-suffix="x"></label>
+          <label class="ctl"><span>Escala / tamaño</span><output data-out="eq.scale"></output><input type="range" data-bind="eq.scale" min="0.5" max="2.5" step="0.1"></label>
+          <label class="ctl"><span>Velocidad de rotación</span><output data-out="eq.speed"></output><input type="range" data-bind="eq.speed" min="0" max="3" step="0.1"></label>
+          <label class="ctl"><span>Grosor / volumen 3D</span><output data-out="eq.thick"></output><input type="range" data-bind="eq.thick" min="0.5" max="2.5" step="0.1"></label>
+        </div>
+      </section>
+
+      <section id="panel-mesh" class="panel" hidden>
+        <div class="card">
+          <h2>Escenas de mallas 3D</h2>
+          <p class="hint">Entornos con geometría extrusionada:</p>
+          <select id="sel-mesh" aria-label="Malla"></select>
+        </div>
+        <div class="card">
+          <h3 id="mesh-title">Controles</h3>
+          <label class="ctl"><span>Velocidad de avance / giro</span><output data-out="mesh.speed"></output><input type="range" data-bind="mesh.speed" min="0.1" max="3" step="0.1"></label>
+          <label class="ctl"><span>Profundidad / cantidad</span><output data-out="mesh.density"></output><input type="range" data-bind="mesh.density" min="10" max="40" step="5" data-rebuild="1"></label>
+          <label class="ctl"><span>Respuesta musical</span><output data-out="mesh.audio"></output><input type="range" data-bind="mesh.audio" min="0" max="2.5" step="0.1"></label>
+        </div>
+      </section>
+
+      <section id="panel-palettes" class="panel" hidden>
+        <div class="card">
+          <h2>Paletas de color neón</h2>
+          <p class="hint">Iluminación y degradado 3D:</p>
+          <div id="pal-list" class="pal"></div>
+        </div>
+        <div class="card">
+          <h3>Personalización directa</h3>
+          <div class="grid2">
+            <label class="ctl"><span>Color principal</span><input type="color" id="col-a" value="#00ffcc"></label>
+            <label class="ctl"><span>Color secundario</span><input type="color" id="col-b" value="#ff007f"></label>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-fx" class="panel" hidden>
+        <div class="card">
+          <h2>Efectos e iluminación</h2>
+          <label class="chk"><span>Luces de neón (brillo emisivo y luces)</span><input type="checkbox" id="fx-glow" checked></label>
+          <label class="chk"><span>Flash reactivo al bombo (kick)</span><input type="checkbox" id="fx-flash" checked></label>
+          <label class="chk"><span>Movimiento dinámico de cámara</span><input type="checkbox" id="fx-cam" checked></label>
+        </div>
+        <div class="card">
+          <h3>Perfil de rendimiento</h3>
+          <div class="grid3" id="profile-btns">
+            <button class="btn sm" data-profile="bajo" type="button">Bajo</button>
+            <button class="btn sm on" data-profile="equilibrado" type="button">Equilibrado</button>
+            <button class="btn sm" data-profile="alto" type="button">Alto</button>
+          </div>
+          <p class="hint" id="profile-desc"></p>
+        </div>
+      </section>
+
+      <section id="panel-export" class="panel" hidden>
+        <div class="card">
+          <h2>Exportador de vídeo 9:16</h2>
+          <p class="hint">Captura vertical 720×1280 con el audio sincronizado. Se graba en tiempo real: el vídeo dura lo que dura la grabación.</p>
+          <label class="ctl"><span>Formato de salida</span><select id="exp-format"></select></label>
+          <label class="ctl"><span>Duración</span>
+            <select id="exp-duration">
+              <option value="15">15 segundos</option>
+              <option value="30">30 segundos</option>
+              <option value="45">45 segundos</option>
+              <option value="60">60 segundos</option>
+              <option value="track">Hasta el final de la pista</option>
+              <option value="manual">Manual (parar con el botón)</option>
+            </select>
+          </label>
+          <label class="ctl"><span>Fotogramas por segundo</span>
+            <select id="exp-fps"><option value="60">60 FPS</option><option value="30" selected>30 FPS (recomendado)</option></select>
+          </label>
+          <div id="exp-progress" hidden>
+            <div class="mh"><span id="exp-status">Grabando…</span><b id="exp-pct">0%</b></div>
+            <div class="mb big"><i id="exp-bar" class="b4"></i></div>
+          </div>
+          <button id="btn-export" class="btn go" type="button">EXPORTAR VÍDEO</button>
+          <p class="hint" id="exp-note"></p>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <main class="stage" id="stage">
+    <div class="view" id="view">
+      <canvas id="vj-canvas" width="720" height="1280"></canvas>
+      <div class="hud">
+        <div class="hud-top"><span class="pill"><i class="live"></i>LIVE VJ 3D</span><span class="pill mono" id="hud-res">720 × 1280 (9:16)</span></div>
+        <div class="hud-bot"><div><div class="hn" id="hud-eq"></div><div class="hm" id="hud-mesh"></div></div></div>
+      </div>
+      <div id="rec-badge" class="recbadge" hidden><i></i><span id="rec-time">REC 00:00</span></div>
+    </div>
+  </main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"><b id="toast-title"></b><span id="toast-msg"></span></div>
+<script type="module" src="./src/app.js"></script>
+</body>
+</html>

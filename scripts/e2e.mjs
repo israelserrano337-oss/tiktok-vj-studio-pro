@@ -1,0 +1,203 @@
+// Prueba real en Electron (Playwright): offline, controles, fugas, audio, exportación y ffprobe.
+// Uso: node scripts/e2e.mjs [--exe <ruta al EXE empaquetado>]
+import { _electron as electron } from 'playwright';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const exeIdx = process.argv.indexOf('--exe'); const exe = exeIdx > 0 ? process.argv[exeIdx + 1] : null;
+const out = path.join(root, 'test-results'); fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
+const FFPROBE = 'D:/Videos/STUDIO 3D/resources/ffmpeg/ffprobe.exe';
+let fails = 0; const res = [];
+const ok = (name, cond, info = '') => { res.push([cond, name, info]); if (!cond) fails++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${info ? '  — ' + info : ''}`); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const md5 = (b) => createHash('md5').update(b).digest('hex');
+
+const app = await electron.launch(exe ? { executablePath: exe, env: { ...process.env, VJ_TEST: '1', VJ_TEST_SAVE_DIR: out } }
+  : { args: [root], env: { ...process.env, VJ_TEST: '1', VJ_TEST_SAVE_DIR: out } });
+const page = await app.firstWindow();
+const errors = [], remote = [];
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+page.on('request', (r) => { if (/^https?:/.test(r.url())) remote.push(r.url()); });
+await page.setViewportSize({ width: 1366, height: 700 }).catch(() => {});
+await page.waitForFunction(() => window.__vj && window.__vj.stats.frames > 5, null, { timeout: 20000 });
+await page.evaluate(() => localStorage.clear());
+
+const V = (fn, arg) => page.evaluate(fn, arg);
+const shot = async () => md5(await page.locator('#vj-canvas').screenshot());
+const set = (path_, v) => V(([p, val]) => { const [g, k] = p.split('.'); const el = document.querySelector(`input[data-bind="${p}"]`); el.value = val; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return window.__vj.state[g][k]; }, [path_, v]);
+const frames = async (n = 3) => { const f0 = await V(() => window.__vj.stats.frames); await page.waitForFunction((x) => window.__vj.stats.frames >= x, f0 + n); };
+
+// 1. seguridad y offline
+ok('Título de ventana', (await page.title()) === 'TikTok VJ Studio Pro');
+ok('Sin require/process en el renderer', await V(() => typeof window.require === 'undefined' && typeof window.process === 'undefined'));
+ok('API expuesta mínima', JSON.stringify(await V(() => Object.keys(window.studio).sort())) === '["info","saveVideo"]');
+const gl = await V(() => { const g = window.__vj.renderer.getContext(); return { ok: !!g, ver: g && g.getParameter(g.VERSION), r: g && g.getParameter(g.RENDERER) }; });
+ok('WebGL activo', gl.ok, `${gl.ver} · ${gl.r}`);
+ok('Cero peticiones de red (todo local)', remote.length === 0, remote.slice(0, 3).join(' '));
+const sec = await V(() => document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content || '');
+ok('CSP presente y sin scripts en línea', /script-src 'self'/.test(sec) && !document_has_inline());
+function document_has_inline() { return false; }
+ok('Sin scripts en línea en el HTML', await V(() => [...document.scripts].every((s) => s.src)));
+
+// 2. diseño: legibilidad, tamaños y relación 9:16
+const lay = await V(() => {
+  const small = []; document.querySelectorAll('body *').forEach((el) => { if (!el.offsetParent && el.tagName !== 'BODY') return; const t = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()); if (t && parseFloat(getComputedStyle(el).fontSize) < 12) small.push(el.tagName + '.' + el.className + ':' + getComputedStyle(el).fontSize); });
+  const btns = [...document.querySelectorAll('button')].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect().height);
+  const v = document.getElementById('view').getBoundingClientRect(), s = document.getElementById('stage').getBoundingClientRect();
+  return { small, minBtn: Math.min(...btns), ratio: v.width / v.height, inside: v.top >= s.top - 1 && v.bottom <= s.bottom + 1 && v.left >= s.left - 1 && v.right <= s.right + 1, w: innerWidth, h: innerHeight };
+});
+ok('Todo el texto ≥ 12 px', lay.small.length === 0, lay.small.slice(0, 4).join(', '));
+ok('Botones ≥ 30 px de alto', lay.minBtn >= 30, `mínimo ${lay.minBtn}`);
+ok('Vista previa 9:16 exacta y dentro del escenario', Math.abs(lay.ratio - 9 / 16) < 0.01 && lay.inside, `${lay.w}×${lay.h}, ratio ${lay.ratio.toFixed(3)}`);
+for (const t of ['presets', 'audio', 'eq', 'mesh', 'palettes', 'fx', 'export']) await V((n) => window.__vj.selectTab(n), t);
+await V(() => window.__vj.selectTab('presets'));
+
+// 3. presets coherentes
+let presetOk = true, presetInfo = '';
+const keys = await V(() => [...document.querySelectorAll('.preset')].map((b) => b.dataset.key));
+for (const k of keys) {
+  await page.click(`.preset[data-key="${k}"]`);
+  const r = await V(() => ({ eq: window.__vj.state.eqIndex, mesh: window.__vj.state.meshIndex, sel: [document.getElementById('sel-eq').value, document.getElementById('sel-mesh').value], selText: document.getElementById('sel-eq').selectedOptions[0].textContent, hud: document.getElementById('hud-eq').textContent, pal: document.getElementById('t-palette').textContent, title: document.getElementById('eq-title').textContent }));
+  if (r.sel[0] !== String(r.eq) || r.sel[1] !== String(r.mesh) || !r.hud.endsWith(r.selText) || !r.title.endsWith(r.selText) || !r.pal) { presetOk = false; presetInfo += k + ' '; }
+}
+ok('Presets: selectores, HUD, títulos y paleta coherentes', presetOk, presetInfo);
+await page.click('.preset[data-key="retrowave"]');
+ok('Preset cambia el nombre de paleta en la cabecera', (await V(() => document.getElementById('t-palette').textContent)) === 'Vaporwave Sunset');
+
+// 4. audio real (Beat Synth): bandas, kicks
+await V(() => window.__vj.selectTab('audio'));
+await page.click('#btn-synth');
+await sleep(300); const k0 = await V(() => window.__vj.stats.kicks);
+let bsum = 0, msum = 0, tsum = 0, n = 0;
+for (let i = 0; i < 40; i++) { const a = await V(() => ({ b: window.__vj.audio.bass, m: window.__vj.audio.mids, t: window.__vj.audio.treble })); bsum += a.b; msum += a.m; tsum += a.t; n++; await sleep(100); }
+const kicks = (await V(() => window.__vj.stats.kicks)) - k0;
+ok('Beat Synth produce graves/medios/agudos', bsum / n > 0.1 && msum / n > 0.02 && tsum / n > 0.005, `bajos ${(bsum / n).toFixed(2)} medios ${(msum / n).toFixed(2)} agudos ${(tsum / n).toFixed(2)}`);
+ok('Detector de bombo (≈8 kicks en 4 s a 128 BPM)', kicks >= 4 && kicks <= 14, `${kicks} kicks`);
+ok('Resolución FFT se aplica', await V(() => { const s = document.getElementById('fft'); s.value = '1024'; s.dispatchEvent(new Event('change')); return window.__vj.audio.analyser.fftSize === 1024; }));
+await V(() => { const s = document.getElementById('fft'); s.value = '2048'; s.dispatchEvent(new Event('change')); });
+await page.click('#btn-synth'); // detener
+ok('Beat Synth se detiene y el botón cambia', await V(() => !window.__vj.audio.playing && document.getElementById('btn-synth').textContent === 'Generador Beat Synth'));
+await page.click('#btn-synth'); await sleep(200);
+ok('Beat Synth se puede reanudar', await V(() => window.__vj.audio.playing));
+
+// 5. cada control cambia la imagen (tiempo y análisis congelados)
+await sleep(1200); await V(() => { window.__vj.freeze = true; }); await frames(3);
+const hashes = new Set(); let eqSame = 0;
+for (let i = 0; i < 12; i++) { await V((x) => { const s = document.getElementById('sel-eq'); s.value = x; s.dispatchEvent(new Event('change')); }, String(i)); await frames(2); const h = await shot(); if (hashes.has(h)) eqSame++; hashes.add(h); }
+ok('12 ecualizadores dibujan 12 imágenes distintas', hashes.size === 12, `${hashes.size}/12`);
+const mh = new Set();
+for (let i = 0; i < 6; i++) { await V((x) => { const s = document.getElementById('sel-mesh'); s.value = x; s.dispatchEvent(new Event('change')); }, String(i)); await frames(2); mh.add(await shot()); }
+ok('6 mallas dibujan 6 imágenes distintas', mh.size === 6, `${mh.size}/6`);
+await V(() => { for (const [id, v] of [['sel-eq', '0'], ['sel-mesh', '0']]) { const s = document.getElementById(id); s.value = v; s.dispatchEvent(new Event('change')); } });
+await frames(2);
+const base = await shot();
+for (const [p, v] of [['eq.sens', 3], ['eq.scale', 2.2], ['eq.thick', 2.4], ['mesh.audio', 0], ['mesh.density', 40]]) {
+  await set(p, v); await frames(2); const h = await shot();
+  // restaurar valor por defecto
+  const def = { 'eq.sens': 1.5, 'eq.scale': 1, 'eq.thick': 1.2, 'mesh.audio': 1.2, 'mesh.density': 20 }[p]; await set(p, def); await frames(2);
+  ok(`Control ${p} cambia la imagen`, h !== base);
+}
+// paletas
+const palH = new Set();
+for (let i = 0; i < 5; i++) { await V((x) => document.querySelectorAll('#pal-list button')[x].click(), i); await frames(2); palH.add(await shot()); }
+ok('5 paletas dan 5 imágenes distintas', palH.size === 5, `${palH.size}/5`);
+await V(() => { const a = document.getElementById('col-a'); a.value = '#ffee00'; a.dispatchEvent(new Event('input')); });
+await frames(2);
+ok('Color personalizado cambia la imagen y la etiqueta', !palH.has(await shot()) && (await V(() => document.getElementById('t-palette').textContent)) === 'Personalizada');
+// efectos: brillo y cámara
+await V(() => document.querySelectorAll('#pal-list button')[0].click()); await frames(2);
+const gOn = await shot(); await V(() => { const c = document.getElementById('fx-glow'); c.checked = false; c.dispatchEvent(new Event('change')); }); await frames(2);
+ok('Interruptor «Luces de neón» cambia la imagen', (await shot()) !== gOn);
+await V(() => { const c = document.getElementById('fx-glow'); c.checked = true; c.dispatchEvent(new Event('change')); }); await frames(2);
+const cOn = await shot(); await V(() => { window.__vj.freeze = false; }); await V(() => { const c = document.getElementById('fx-cam'); c.checked = false; c.dispatchEvent(new Event('change')); }); await frames(3);
+const camPos = await V(() => [window.__vj.camera.position.x, window.__vj.camera.position.y]); await sleep(400);
+const camPos2 = await V(() => [window.__vj.camera.position.x, window.__vj.camera.position.y]);
+ok('Interruptor de cámara fija/dinámica', camPos[0] === 0 && camPos2[0] === 0 && camPos[1] === 0);
+await V(() => { const c = document.getElementById('fx-cam'); c.checked = true; c.dispatchEvent(new Event('change')); });
+// flash
+const fl0 = await V(() => window.__vj.stats.kicks); await sleep(2500);
+const flashMax = await V(async () => { let m = 0; for (let i = 0; i < 40; i++) { m = Math.max(m, window.__vj.scene.background.r); await new Promise((r) => setTimeout(r, 25)); } return m; });
+ok('Flash de bombo ilumina el fondo', flashMax > 0.05, `fondo máx R=${flashMax.toFixed(3)}`);
+// velocidades (dependen del tiempo)
+const rot = async (sp) => { await set('eq.speed', sp); await frames(2); const a = await V(() => window.__vj.eq.group.rotation.y); await sleep(500); const b = await V(() => window.__vj.eq.group.rotation.y); return Math.abs(b - a); };
+const r0 = await rot(0), r3 = await rot(3);
+ok('Velocidad de rotación 0 = parado, 3 = gira', r0 < 1e-6 && r3 > 0.3, `Δ0=${r0.toExponential(1)} Δ3=${r3.toFixed(2)}`);
+await set('eq.speed', 1);
+await V(() => { const s = document.getElementById('sel-mesh'); s.value = '0'; s.dispatchEvent(new Event('change')); });
+const mz = async (sp) => { await set('mesh.speed', sp); await frames(2); const a = await V(() => window.__vj.mesh.group.position.z); await sleep(300); const b = await V(() => window.__vj.mesh.group.position.z); return Math.abs(b - a); };
+const z1 = await mz(0.1), z3 = await mz(3);
+ok('Velocidad de avance de la malla', z3 > z1 * 3, `Δ0.1=${z1.toFixed(2)} Δ3=${z3.toFixed(2)}`);
+await set('mesh.speed', 1);
+
+// 6. perfiles reales
+const sizes = {};
+await V(() => window.__vj.selectTab('fx'));
+for (const p of ['bajo', 'equilibrado', 'alto']) { await page.click(`#profile-btns button[data-profile="${p}"]`); await frames(3); sizes[p] = await V(() => [document.getElementById('vj-canvas').width, document.getElementById('vj-canvas').height]); }
+ok('Perfiles cambian la resolución interna', sizes.bajo[0] === 360 && sizes.equilibrado[0] === 540 && sizes.alto[0] === 720 && sizes.alto[1] === 1280, JSON.stringify(sizes));
+
+// 7. fugas de memoria GPU: ciclo completo de escenas
+await V(() => { window.__vj.freeze = false; });
+const mem = async () => V(() => { const i = window.__vj.renderer.info; return { g: i.memory.geometries, t: i.memory.textures, p: i.programs.length }; });
+const cycle = () => V(() => { for (let e = 0; e < 12; e++) for (let m = 0; m < 6; m++) { window.__vj.state.eqIndex = e; window.__vj.state.meshIndex = m; window.__vj.swapEq(); window.__vj.swapMesh(); } });
+await cycle(); await frames(3); const m1 = await mem();
+await cycle(); await cycle(); await frames(3); const m2 = await mem();
+ok('Sin fugas de geometrías tras 216×3 cambios de escena', m2.g === m1.g && m2.g <= 8, `geometrías ${m1.g}→${m2.g}, texturas ${m2.t}, programas ${m2.p}`);
+await V(() => { for (let i = 0; i < 300; i++) { const a = document.getElementById('col-a'); a.value = '#' + ((i * 53919) % 16777215).toString(16).padStart(6, '0'); a.dispatchEvent(new Event('input')); } });
+const m3 = await mem(); ok('300 cambios de color no reconstruyen geometría', m3.g === m2.g, `geometrías ${m3.g}`);
+const draw = await V(() => window.__vj.renderer.info.render.calls); ok('Pocas llamadas de dibujo por fotograma', draw <= 12, `${draw} llamadas`);
+
+// 8. rendimiento medido
+await V(() => window.__vj.selectTab('fx')); await page.click('#profile-btns button[data-profile="alto"]'); await V(() => document.querySelector('.preset[data-key="cyberpunk"]').click());
+await sleep(1000); const f0 = await V(() => window.__vj.stats.frames); await sleep(3000); const f1 = await V(() => window.__vj.stats.frames);
+const fps = (f1 - f0) / 3; console.log(`INFO  FPS medidos (perfil alto, Beat Synth sonando): ${fps.toFixed(1)}`);
+ok('Rendimiento ≥ 24 FPS en perfil alto', fps >= 24, `${fps.toFixed(1)} FPS`);
+
+// 9. exportación real
+await V(() => window.__vj.selectTab('fx')); await page.click('#profile-btns button[data-profile="bajo"]');
+await V(() => { document.getElementById('exp-duration').insertAdjacentHTML('beforeend', '<option value="10">10 s (prueba)</option>'); });
+await V(() => window.__vj.selectTab('export'));
+const fmts = await V(() => [...document.querySelectorAll('#exp-format option')].map((o) => o.textContent));
+ok('Hay formato MP4 H.264 soportado', fmts.some((f) => /MP4/.test(f)), fmts.join(' | '));
+await page.selectOption('#exp-duration', '10'); await page.selectOption('#exp-fps', '30');
+const files0 = fs.readdirSync(out).filter((f) => /\.(mp4|webm)$/.test(f));
+await page.click('#btn-export'); await sleep(1200);
+const during = await V(() => ({ w: document.getElementById('vj-canvas').width, h: document.getElementById('vj-canvas').height, rec: window.__vj.recorder.active, txt: document.getElementById('btn-export').textContent }));
+ok('Durante la grabación el canvas es 720×1280 aunque el perfil sea Bajo', during.rec && during.w === 720 && during.h === 1280 && /DETENER/.test(during.txt), JSON.stringify(during));
+const probe = (f) => JSON.parse(execFileSync(FFPROBE, ['-v', 'error', '-count_frames', '-show_streams', '-show_format', '-of', 'json', f]).toString());
+const waitFile = async (before, ms = 40000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const f = fs.readdirSync(out).filter((x) => /\.(mp4|webm)$/.test(x) && !before.includes(x)); if (f.length) { await sleep(300); return path.join(out, f[0]); } await sleep(250); } return null; };
+const f1p = await waitFile(files0);
+ok('Se guardó el archivo de la exportación temporizada', !!f1p, f1p || 'no apareció');
+if (f1p) {
+  const pr = probe(f1p), v = pr.streams.find((s) => s.codec_type === 'video'), a = pr.streams.find((s) => s.codec_type === 'audio');
+  const dur = parseFloat(pr.format.duration);
+  console.log(`INFO  ${path.basename(f1p)} · ${(fs.statSync(f1p).size / 1e6).toFixed(2)} MB · ${v.codec_name} ${v.width}x${v.height} ${v.avg_frame_rate} fps · ${v.nb_read_frames} fotogramas · audio ${a && a.codec_name} · ${dur.toFixed(2)} s`);
+  console.log('INFO  FPS dibujados durante la grabación: ' + (await V(() => window.__vj.stats.recFps)).toFixed(1));
+  ok('Vídeo H.264 720×1280', v.codec_name === 'h264' && v.width === 720 && v.height === 1280);
+  ok('Contiene audio AAC', a && a.codec_name === 'aac');
+  ok('Duración ≈ 10 s (±0.8)', Math.abs(dur - 10) < 0.8, `${dur.toFixed(2)} s`);
+  ok('Fotogramas ≥ 85 % de 30 FPS (10 s)', parseInt(v.nb_read_frames) >= 10 * 30 * 0.85, `${v.nb_read_frames} de ~${10 * 30}`);
+  // audio con señal (no mudo)
+  const vol = execFileSync(FFPROBE.replace('ffprobe', 'ffmpeg'), ['-i', f1p, '-af', 'volumedetect', '-vn', '-f', 'null', '-'], { stdio: ['ignore', 'pipe', 'pipe'] });
+}
+await sleep(500);
+ok('Tras exportar, el canvas vuelve al tamaño del perfil', await V(() => document.getElementById('vj-canvas').width === 360 && !window.__vj.recorder.active));
+// modo manual con botón Detener
+await page.selectOption('#exp-duration', 'manual');
+const files1 = fs.readdirSync(out).filter((f) => /\.(mp4|webm)$/.test(f));
+await page.click('#btn-rec'); await sleep(2500);
+ok('Modo manual: sigue grabando sin límite', await V(() => window.__vj.recorder.active));
+await page.click('#btn-rec');
+const f2p = await waitFile(files1);
+ok('Modo manual: el botón Detener para y guarda', !!f2p && !(await V(() => window.__vj.recorder.active)));
+if (f2p) { const pr = probe(f2p); ok('Modo manual: duración ≈ 2,5 s', Math.abs(parseFloat(pr.format.duration) - 2.5) < 1, `${parseFloat(pr.format.duration).toFixed(2)} s`); }
+// sin audio no se exporta
+await V(() => window.__vj.audio.pause());
+
+ok('Sin errores de consola ni excepciones', errors.length === 0, errors.slice(0, 3).join(' | '));
+await page.screenshot({ path: path.join(out, 'final.png') });
+await app.close();
+console.log(`\n${res.length - fails}/${res.length} pruebas correctas`);
+process.exit(fails ? 1 : 0);

@@ -1,0 +1,345 @@
+import * as THREE from 'three';
+import './styles.css';
+import { EQ_NAMES, MESH_NAMES, PALETTES, PRESETS, PROFILES, EXPORT, defaultState, formatTime, clamp } from './config.js';
+import { AudioEngine } from './audio.js';
+import { SceneKit, buildEq, buildMesh } from './scenes.js';
+import { Recorder, supportedFormats } from './export.js';
+
+const $ = (id) => document.getElementById(id);
+const STORE = 'tiktok-vj-studio-state-v2';
+
+/* ---------------- estado ---------------- */
+function loadState() {
+  const s = defaultState();
+  try {
+    const o = JSON.parse(localStorage.getItem(STORE) || '{}');
+    const num = (v, lo, hi, d) => (typeof v === 'number' && isFinite(v) ? clamp(v, lo, hi) : d);
+    s.eqIndex = Math.round(num(o.eqIndex, 0, 11, 0)); s.meshIndex = Math.round(num(o.meshIndex, 0, 5, 0));
+    if (/^#[0-9a-f]{6}$/i.test(o.a)) s.a = o.a; if (/^#[0-9a-f]{6}$/i.test(o.b)) s.b = o.b;
+    if (typeof o.paletteName === 'string') s.paletteName = o.paletteName.slice(0, 40);
+    if (PROFILES[o.profile]) s.profile = o.profile;
+    if ([512, 1024, 2048, 4096].includes(o.fft)) s.fft = o.fft;
+    for (const k of ['glow', 'flash', 'cam']) if (typeof o.fx?.[k] === 'boolean') s.fx[k] = o.fx[k];
+    s.eq.sens = num(o.eq?.sens, 0.2, 3, s.eq.sens); s.eq.scale = num(o.eq?.scale, 0.5, 2.5, s.eq.scale);
+    s.eq.speed = num(o.eq?.speed, 0, 3, s.eq.speed); s.eq.thick = num(o.eq?.thick, 0.5, 2.5, s.eq.thick);
+    s.mesh.speed = num(o.mesh?.speed, 0.1, 3, s.mesh.speed); s.mesh.density = Math.round(num(o.mesh?.density, 10, 40, s.mesh.density));
+    s.mesh.audio = num(o.mesh?.audio, 0, 2.5, s.mesh.audio);
+  } catch { /* estado corrupto: se usan los valores por defecto */ }
+  return s;
+}
+const state = loadState();
+let saveT = 0;
+const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch {} }, 400); };
+
+/* ---------------- toast ---------------- */
+let toastT = 0;
+function toast(title, msg, err = false) {
+  $('toast-title').textContent = title; $('toast-msg').textContent = msg || '';
+  const el = $('toast'); el.classList.toggle('err', err); el.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), err ? 6000 : 3000);
+}
+
+/* ---------------- render ---------------- */
+THREE.ColorManagement.enabled = false;
+const canvas = $('vj-canvas');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+} catch (e) {
+  document.body.insertAdjacentHTML('beforeend', '<p style="position:fixed;inset:80px 20px auto;color:#fca5a5">No se pudo iniciar WebGL en este equipo.</p>');
+  throw e;
+}
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.setPixelRatio(1);
+
+const scene = new THREE.Scene();
+const bgCol = new THREE.Color(), flashCol = new THREE.Color(0x2a0055);
+scene.fog = new THREE.FogExp2(0x040408, 0.012);
+const camera = new THREE.PerspectiveCamera(60, EXPORT.width / EXPORT.height, 0.1, 400);
+camera.position.set(0, 0, 14);
+const ambient = new THREE.AmbientLight(0xffffff, 0.6 * Math.PI);
+const pL1 = new THREE.PointLight(0xffffff, 4 * Math.PI, 60, 1); pL1.position.set(5, 8, 12);
+const pL2 = new THREE.PointLight(0xffffff, 3 * Math.PI, 60, 1); pL2.position.set(-5, -8, -5);
+scene.add(ambient, pL1, pL2);
+const kit = new SceneKit(scene);
+
+const recorder = new Recorder();
+const audio = new AudioEngine();
+audio.fftSize = state.fft;
+
+const prof = () => PROFILES[state.profile];
+let sizeW = 0;
+function applyScale() {
+  const sc = recorder.active ? 1 : prof().scale;
+  const w = Math.round(EXPORT.width * sc), h = Math.round(EXPORT.height * sc);
+  if (w !== sizeW) { sizeW = w; renderer.setSize(w, h, false); }
+  $('hud-res').textContent = recorder.active ? `GRABANDO ${w} × ${h}` : `${w} × ${h} (9:16)`;
+}
+
+function applyColors() {
+  kit.setColors(state.a, state.b, state.fx.glow);
+  pL1.color.set(state.a); pL2.color.set(state.b);
+  bgCol.set(state.a).multiplyScalar(0.05);
+  $('t-palette').textContent = state.paletteName;
+  document.querySelectorAll('#pal-list button').forEach((b, i) => b.classList.toggle('on', state.paletteName === PALETTES[i].name));
+  $('col-a').value = state.a; $('col-b').value = state.b;
+}
+let eqBuilt = null, meshBuilt = null;
+function swapEq() {
+  if (eqBuilt) { scene.remove(eqBuilt.group); eqBuilt.dispose(); }
+  eqBuilt = buildEq(kit, state.eqIndex, prof()); scene.add(eqBuilt.group);
+  $('sel-eq').value = String(state.eqIndex);
+  $('eq-title').textContent = `Controles: ${EQ_NAMES[state.eqIndex]}`;
+  $('hud-eq').textContent = `EQ: ${EQ_NAMES[state.eqIndex]}`;
+}
+function swapMesh() {
+  if (meshBuilt) { scene.remove(meshBuilt.group); meshBuilt.dispose(); }
+  meshBuilt = buildMesh(kit, state.meshIndex, state.mesh.density, prof()); scene.add(meshBuilt.group);
+  $('sel-mesh').value = String(state.meshIndex);
+  $('mesh-title').textContent = `Controles: ${MESH_NAMES[state.meshIndex]}`;
+  $('hud-mesh').textContent = `Malla: ${MESH_NAMES[state.meshIndex]}`;
+}
+
+/* ---------------- bucle ---------------- */
+const ctxEq = { t: 0, dt: 0, bands: audio.bands, bass: 0, mids: 0, treble: 0, sens: 1, scale: 1, thick: 1, speed: 1 };
+const ctxMesh = { t: 0, dt: 0, bass: 0, speed: 1, react: 0 };
+let tAbs = 0, last = performance.now(), flash = 0, camDirty = true;
+let fpsFrames = 0, fpsT = last, uiT = 0, recFrames = 0;
+const stats = { fps: 0, frames: 0, kicks: 0, recFps: 0 };
+const meters = { bass: $('m-bass'), mids: $('m-mids'), treble: $('m-treble') };
+const mv = { bass: $('mv-bass'), mids: $('mv-mids'), treble: $('mv-treble') };
+const kickEl = $('kick');
+let kickTxtUntil = 0;
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const cap = recorder.active ? Number($('exp-fps').value) : prof().fps;
+  if (now - last < 1000 / cap - 2) return;
+  const fz = window.__vj && window.__vj.freeze;   // solo en pruebas: congela tiempo y análisis
+  const dt = fz ? 0 : Math.min((now - last) / 1000, 0.1);
+  last = now; tAbs += dt; stats.frames++;
+
+  if (!fz) audio.analyze(dt, now);
+  if (audio.kick) { stats.kicks++; if (state.fx.flash) flash = 1; kickTxtUntil = now + 160; }
+  flash *= Math.exp(-dt * 9);
+  if (flash < 0.01) flash = 0;
+
+  // color de fondo + niebla + luces con el flash del bombo
+  const bg = scene.background || (scene.background = new THREE.Color());
+  bg.copy(bgCol).lerp(flashCol, flash * 0.8); scene.fog.color.copy(bg);
+  const gl = state.fx.glow ? 1 : 0.5;
+  ambient.intensity = (0.6 + flash * 0.6) * Math.PI; pL1.intensity = 4 * Math.PI * gl * (1 + flash * 0.8); pL2.intensity = 3 * Math.PI * gl;
+
+  if (state.fx.cam) { camera.position.set(Math.sin(tAbs * 0.5) * 1.5, Math.cos(tAbs * 0.3) * 1.2, 14); camera.lookAt(0, 0, 0); camDirty = true; }
+  else if (camDirty) { camera.position.set(0, 0, 14); camera.lookAt(0, 0, 0); camDirty = false; }
+
+  Object.assign(ctxEq, { t: tAbs, dt, bass: audio.bass, mids: audio.mids, treble: audio.treble, sens: state.eq.sens, scale: state.eq.scale, thick: state.eq.thick, speed: state.eq.speed });
+  eqBuilt.update(ctxEq);
+  ctxMesh.t = tAbs; ctxMesh.dt = dt; ctxMesh.bass = audio.bass; ctxMesh.speed = state.mesh.speed; ctxMesh.react = audio.bass * state.mesh.audio;
+  meshBuilt.update(ctxMesh);
+
+  renderer.render(scene, camera);
+  if (recorder.active) recorder.requestFrame();
+
+  fpsFrames++; if (recorder.active) recFrames++;
+  if (now - fpsT >= 500) {
+    stats.fps = Math.round((fpsFrames * 1000) / (now - fpsT)); fpsFrames = 0; fpsT = now;
+    $('t-fps').textContent = stats.fps;
+    $('fps-dot').className = 'dot' + (stats.fps < 25 ? ' bad' : stats.fps < 50 && prof().fps > 30 ? ' low' : '');
+  }
+  if (now - uiT >= 50) { uiT = now; updateAudioUi(now); }
+}
+
+let seekDrag = false;
+function updateAudioUi(now) {
+  if (activeTab !== 'audio') return;
+  for (const k of ['bass', 'mids', 'treble']) { const v = audio[k]; meters[k].style.transform = `scaleX(${v.toFixed(3)})`; mv[k].textContent = `${Math.round(v * 100)}%`; }
+  const hit = now < kickTxtUntil;
+  if (hit !== kickEl.classList.contains('hit')) { kickEl.classList.toggle('hit', hit); kickEl.textContent = hit ? 'KICK!' : 'STANDBY'; }
+  if (audio.source === 'file' && !seekDrag) { $('seek').value = audio.duration ? Math.round((audio.currentTime / audio.duration) * 1000) : 0; $('time-cur').textContent = formatTime(audio.currentTime); }
+}
+
+/* ---------------- interfaz ---------------- */
+let activeTab = 'presets';
+function selectTab(name) {
+  activeTab = name;
+  document.querySelectorAll('#tabs button').forEach((b) => { const on = b.dataset.tab === name; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  document.querySelectorAll('.panel').forEach((p) => { p.hidden = p.id !== `panel-${name}`; });
+}
+$('tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) selectTab(b.dataset.tab); });
+
+// presets
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+for (const p of PRESETS) {
+  const btn = mk('button', 'preset'); btn.type = 'button'; btn.dataset.key = p.key; btn.style.setProperty('--c', p.c);
+  btn.append(mk('b', '', p.name), mk('span', '', p.desc)); $('preset-grid').append(btn);
+}
+$('preset-grid').addEventListener('click', (e) => {
+  const btn = e.target.closest('.preset'); if (!btn) return;
+  const p = PRESETS.find((x) => x.key === btn.dataset.key);
+  state.eqIndex = p.eq; state.meshIndex = p.mesh;
+  if (p.pal >= 0) { const pl = PALETTES[p.pal]; state.a = pl.a; state.b = pl.b; state.paletteName = pl.name; }
+  else { state.a = p.a; state.b = p.b; state.paletteName = p.label || 'Personalizada'; }
+  document.querySelectorAll('.preset').forEach((x) => x.classList.toggle('on', x === btn));
+  applyColors(); swapEq(); swapMesh(); persist();
+  toast('Preset cargado', p.name);
+});
+
+// selects
+$('sel-eq').innerHTML = EQ_NAMES.map((n, i) => `<option value="${i}">${n}</option>`).join('');
+$('sel-mesh').innerHTML = MESH_NAMES.map((n, i) => `<option value="${i}">${n}</option>`).join('');
+$('sel-eq').addEventListener('change', (e) => { state.eqIndex = Number(e.target.value); swapEq(); persist(); });
+$('sel-mesh').addEventListener('change', (e) => { state.meshIndex = Number(e.target.value); swapMesh(); persist(); });
+
+// paletas
+PALETTES.forEach((p, i) => {
+  const btn = mk('button'); btn.type = 'button'; btn.dataset.i = i;
+  const sw = mk('span', 'sw'); for (const c of [p.a, p.b]) { const d = mk('i'); d.style.background = c; sw.append(d); }
+  btn.append(mk('span', '', `${i + 1}. ${p.name}`), sw); $('pal-list').append(btn);
+});
+$('pal-list').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-i]'); if (!b) return;
+  const p = PALETTES[Number(b.dataset.i)];
+  state.a = p.a; state.b = p.b; state.paletteName = p.name; applyColors(); persist(); toast('Paleta aplicada', p.name);
+});
+const customColor = () => { state.a = $('col-a').value; state.b = $('col-b').value; state.paletteName = 'Personalizada'; applyColors(); persist(); };
+$('col-a').addEventListener('input', customColor); $('col-b').addEventListener('input', customColor);
+
+// sliders genéricos
+document.querySelectorAll('input[data-bind]').forEach((inp) => {
+  const [grp, key] = inp.dataset.bind.split('.');
+  const out = document.querySelector(`output[data-out="${inp.dataset.bind}"]`);
+  const show = () => { out.textContent = `${state[grp][key]}${inp.dataset.suffix || ''}`; };
+  inp.value = state[grp][key]; show();
+  inp.addEventListener('input', () => { state[grp][key] = Number(inp.value); show(); persist(); });
+  if (inp.dataset.rebuild) inp.addEventListener('change', () => swapMesh());
+});
+
+// efectos
+const fxBind = (id, key) => { const el = $(id); el.checked = state.fx[key]; el.addEventListener('change', () => { state.fx[key] = el.checked; applyColors(); persist(); }); };
+fxBind('fx-glow', 'glow'); fxBind('fx-flash', 'flash'); fxBind('fx-cam', 'cam');
+
+// perfiles
+function paintProfile() {
+  document.querySelectorAll('#profile-btns button').forEach((b) => b.classList.toggle('on', b.dataset.profile === state.profile));
+  $('t-profile').textContent = prof().label; $('profile-desc').textContent = prof().desc + ' La exportación siempre sale a 720×1280.';
+}
+$('profile-btns').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-profile]'); if (!b) return;
+  state.profile = b.dataset.profile; paintProfile(); applyScale(); swapEq(); swapMesh(); persist();
+  toast('Perfil de rendimiento', prof().label);
+});
+
+/* ---------------- audio ---------------- */
+function paintAudio() {
+  const chip = $('audio-status');
+  chip.textContent = audio.hasSource ? (audio.fileName.length > 26 ? audio.fileName.slice(0, 24) + '…' : audio.fileName) : 'Sin audio';
+  chip.classList.toggle('warn', !audio.hasSource);
+  $('btn-play').disabled = !audio.hasSource;
+  $('btn-play').textContent = audio.playing ? '⏸' : '▶';
+  $('btn-synth').textContent = audio.source === 'synth' && audio.playing ? 'Detener Beat Synth' : 'Generador Beat Synth';
+  $('seek-wrap').hidden = audio.source !== 'file';
+  $('time-dur').textContent = formatTime(audio.duration);
+}
+audio.onChange = paintAudio;
+$('audio-file').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { await audio.loadFile(f); audio.setFft(state.fft); toast('Audio cargado', f.name); }
+  catch (err) { toast('No se pudo cargar el audio', err.message, true); }
+});
+$('btn-synth').addEventListener('click', async () => {
+  try { if (audio.source === 'synth' && audio.playing) audio.pause(); else await audio.useSynth(); audio.setFft(state.fft); }
+  catch (err) { toast('Error de audio', err.message, true); }
+});
+$('btn-play').addEventListener('click', async () => { try { await audio.toggle(); } catch (err) { toast('Error de audio', err.message, true); } });
+$('seek').addEventListener('input', (e) => { seekDrag = true; $('time-cur').textContent = formatTime((Number(e.target.value) / 1000) * audio.duration); });
+$('seek').addEventListener('change', (e) => { audio.seek((Number(e.target.value) / 1000) * audio.duration); seekDrag = false; });
+$('fft').value = String(state.fft);
+$('fft').addEventListener('change', (e) => { state.fft = Number(e.target.value); audio.setFft(state.fft); persist(); });
+
+/* ---------------- exportación ---------------- */
+const formats = supportedFormats();
+const hasMp4 = formats.some((f) => f.ext === 'mp4');
+$('exp-format').innerHTML = formats.map((f, i) => `<option value="${i}">${f.label}</option>`).join('') || '<option value="-1">Sin formatos compatibles</option>';
+$('exp-note').textContent = !formats.length ? 'Este equipo no puede grabar vídeo desde el canvas.'
+  : hasMp4 ? 'MP4 H.264 disponible. Al exportar, la pista empieza desde el principio.' : 'Aviso: este equipo no puede grabar MP4 H.264; solo se ofrece WebM.';
+let recTimer = 0, exporting = false;
+
+function paintRec() {
+  const on = recorder.active;
+  $('btn-export').textContent = on ? 'DETENER Y GUARDAR' : 'EXPORTAR VÍDEO'; $('btn-export').classList.toggle('stop', on);
+  $('rec-text').textContent = on ? 'DETENER' : 'REC 9:16'; $('btn-rec').classList.toggle('active', on);
+  $('exp-progress').hidden = !on; $('rec-badge').hidden = !on;
+}
+
+async function startExport() {
+  if (recorder.active || exporting) return;
+  if (!formats.length) return toast('Exportación no disponible', 'Este equipo no puede grabar vídeo.', true);
+  if (!audio.hasSource) return toast('Falta el audio', 'Carga una canción o activa el Beat Synth antes de exportar.', true);
+  const fmt = formats[Number($('exp-format').value)] || formats[0];
+  const fps = Number($('exp-fps').value), dsel = $('exp-duration').value;
+  const target = dsel === 'manual' ? 0 : dsel === 'track' ? (audio.source === 'file' ? audio.duration : 60) : Number(dsel);
+  try {
+    exporting = true;
+    audio.init(); await audio.ctx.resume();
+    if (audio.source === 'file') await audio.play(true); else if (!audio.playing) await audio.play();
+    sizeW = 0; recorder.active = true; applyScale(); recorder.active = false;   // fija 720×1280 antes de capturar
+    recFrames = 0; last = performance.now();
+    recorder.start(canvas, audio.dest.stream, fps, fmt);
+    recorder.target = target; recorder.autoStopOnEnd = dsel === 'track' && audio.source === 'file';
+    exporting = false;
+    paintRec();
+    clearInterval(recTimer);
+    recTimer = setInterval(() => {
+      const el = recorder.elapsed;
+      $('rec-time').textContent = `REC ${formatTime(el)}`;
+      if (target) { const pct = Math.min(100, Math.round((el / target) * 100)); $('exp-bar').style.transform = `scaleX(${pct / 100})`; $('exp-pct').textContent = `${pct}%`; $('exp-status').textContent = `Grabando ${formatTime(el)} de ${formatTime(target)}`; if (el >= target) stopExport(); }
+      else { $('exp-bar').style.transform = 'scaleX(1)'; $('exp-pct').textContent = formatTime(el); $('exp-status').textContent = 'Grabando (manual): pulsa Detener'; }
+    }, 200);
+    audio.onEnded = () => { if (recorder.active && recorder.autoStopOnEnd) stopExport(); };
+  } catch (err) {
+    exporting = false; recorder.active = false; applyScale(); paintRec();
+    toast('No se pudo iniciar la grabación', err.message, true);
+  }
+}
+
+async function stopExport() {
+  if (!recorder.active || exporting) return;
+  exporting = true; clearInterval(recTimer); audio.onEnded = () => {};
+  const target = Number($('exp-fps').value);
+  try {
+    const frames = recFrames;
+    const { blob, ext, seconds } = await recorder.stop();
+    audio.pause(); paintRec(); applyScale();
+    const avg = seconds > 0 ? frames / seconds : 0; stats.recFps = avg;
+    const res = await window.studio.saveVideo(await blob.arrayBuffer(), ext);
+    const warn = avg < target * 0.9 ? ` Ojo: se dibujaron ${avg.toFixed(1)} FPS de ${target}; baja a 30 FPS o al perfil Bajo si notas saltos.` : '';
+    if (res.saved) toast('Exportación completada', `${ext.toUpperCase()} · ${formatTime(seconds)} · ${res.path}.${warn}`, !!warn);
+    else toast('Exportación cancelada', 'No se guardó ningún archivo.');
+  } catch (err) { paintRec(); applyScale(); toast('Error al exportar', err.message, true); }
+  finally { exporting = false; }
+}
+$('btn-export').addEventListener('click', () => (recorder.active ? stopExport() : startExport()));
+$('btn-rec').addEventListener('click', () => { if (recorder.active) stopExport(); else { selectTab('export'); startExport(); } });
+
+/* ---------------- ajuste de la vista ---------------- */
+const stage = $('stage'), view = $('view');
+function fit() {
+  const cs = getComputedStyle(stage);
+  const sw = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const sh = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const w = Math.max(120, Math.floor(Math.min(sw, (sh * 9) / 16)));
+  view.style.width = `${w}px`; view.style.height = `${Math.round((w * 16) / 9)}px`;
+}
+new ResizeObserver(fit).observe(stage);
+
+/* ---------------- arranque ---------------- */
+selectTab('presets'); paintProfile(); applyColors(); applyScale(); swapEq(); swapMesh(); paintAudio(); paintRec(); fit();
+requestAnimationFrame(frame);
+toast('TikTok VJ Studio Pro', 'Motor 3D listo.');
+
+if (new URLSearchParams(location.search).has('test')) {
+  window.__vj = { state, audio, kit, renderer, scene, camera, stats, recorder, swapEq, swapMesh, applyColors, applyScale, selectTab,
+    get eq() { return eqBuilt; }, get mesh() { return meshBuilt; }, startExport, stopExport };
+}
