@@ -144,6 +144,18 @@
           </div>
           <p class="hint" id="profile-desc"></p>
         </div>
+        <div class="card" id="shock-card">
+          <h2>Onda de choque</h2>
+          <p class="hint" id="shock-desc">Se dispara con cada golpe de bombo.</p>
+          <div class="chips" id="shock-modes" role="group" aria-label="Modo de onda de choque"></div>
+          <h3>Paleta metálica</h3>
+          <div id="metal-list" class="pal"></div>
+          <label class="ctl"><span>Intensidad</span><output data-out="shock.intensity"></output><input type="range" data-bind="shock.intensity" min="0.4" max="2" step="0.1"></label>
+          <label class="ctl"><span>Tamaño / alcance</span><output data-out="shock.size"></output><input type="range" data-bind="shock.size" min="0.5" max="1.6" step="0.1"></label>
+          <label class="chk"><span>Sacudida de cámara con el golpe</span><input type="checkbox" id="shock-shake"></label>
+          <label class="chk"><span>Disparar también sin bombo (cada 1,6 s)</span><input type="checkbox" id="shock-auto"></label>
+          <button class="btn" id="btn-shock-fire" type="button">Disparar ahora</button>
+        </div>
       </section>
 
       <section id="panel-export" class="panel" hidden>

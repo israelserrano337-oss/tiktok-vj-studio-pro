@@ -289,6 +289,42 @@ await setSel('exp-duration', 'track');
 const fc = await exportFrom(10);
 if (fc) { const dc = parseFloat(probe(fc).format.duration); ok('«Pista» desde 0:10 dura ≈ 10 s y para sola', Math.abs(dc - 10) < 1.5 && !(await V(() => window.__vj.recorder.active)), `${dc.toFixed(2)} s`); } else ok('«Pista» desde 0:10', false, 'no guardó');
 
+// onda de choque: 4 modos distintos, paletas metálicas, disparo con el bombo
+await V(() => window.__vj.selectTab('fx'));
+ok('Panel: 5 botones de modo (apagada + 4) y 6 paletas metálicas', (await V(() => [document.querySelectorAll('#shock-modes button').length, document.querySelectorAll('#metal-list button').length])).join() === '5,6');
+await V(() => { window.__vj.freeze = true; });
+const shotHash = async () => { const png = await page.locator('#vj-canvas').screenshot(); const b64 = png.toString('base64'); return V(async (s) => { const img = new Image(); img.src = 'data:image/png;base64,' + s; await img.decode(); const t = document.createElement('canvas'); t.width = 48; t.height = 85; const x = t.getContext('2d'); x.drawImage(img, 0, 0, 48, 85); return Array.from(x.getImageData(0, 0, 48, 85).data); }, b64); };
+const diffImg = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 40) n++; return n; };
+await page.click('#shock-modes button[data-m="0"]'); await sleep(200); const baseS = await shotHash();
+const shots = {};
+for (const m of [1, 2, 3, 4]) {
+  await page.click(`#shock-modes button[data-m="${m}"]`);
+  await V(() => { const s = window.__vj.shock; s.clear(); s.fire(1); s.update(0.45); });
+  await V(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); shots[m] = await shotHash();
+  const dbg = await V(() => window.__vj.shock.debug());
+  ok(`Onda de choque modo ${m}: aparece en pantalla y cambia la imagen`, dbg.active >= 1 && dbg.visibleDraw >= 1 && diffImg(baseS, shots[m]) > 40, `${diffImg(baseS, shots[m])} px · ${JSON.stringify(dbg)}`);
+}
+let minD = 1e9; for (const a of [1, 2, 3, 4]) for (const b of [1, 2, 3, 4]) if (a < b) minD = Math.min(minD, diffImg(shots[a], shots[b]));
+ok('Los 4 modos se ven distintos entre sí', minD > 60, `diferencia mínima ${minD} px`);
+// paletas metálicas: cada una cambia el color y todos los materiales son metálicos
+await page.click('#shock-modes button[data-m="1"]');
+const cols = [];
+for (let i = 0; i < 6; i++) { await page.click(`#metal-list button[data-i="${i}"]`); await V(() => { const s = window.__vj.shock; s.clear(); s.fire(1); s.update(0.3); }); await V(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); cols.push(await V(() => { const w = window.__vj.shock.pools[1][0]; const m = w.group.children[0].material; return { c: '#' + m.color.getHexString(), metal: m.metalness, env: !!m.envMap, name: window.__vj.shock.debug().metal }; })); }
+ok('6 paletas metálicas distintas (color de la onda cambia en cada una)', new Set(cols.map((c) => c.c)).size === 6, cols.map((c) => c.name + ' ' + c.c).join(' | '));
+ok('Material metálico real (metalness 1 + mapa de entorno)', cols.every((c) => c.metal === 1 && c.env));
+// disparo con el bombo (Beat Synth) y ausencia de fugas
+await V(() => { window.__vj.freeze = false; const s = window.__vj.shock; s.clear(); s.spawned = 0; });
+await page.click('#btn-synth').catch(() => {}); await V(() => window.__vj.audio.useSynth && window.__vj.audio.useSynth()); await V(() => window.__vj.audio.play()); await sleep(3500);
+const sp = await V(() => window.__vj.shock.spawned); ok('El bombo dispara ondas de choque (≥3 en 3,5 s)', sp >= 3, `${sp} disparos`);
+await V(() => window.__vj.audio.pause());
+const g0 = await V(() => window.__vj.renderer.info.memory.geometries);
+for (let i = 0; i < 30; i++) await V(() => { const s = window.__vj.shock; s.fire(1); });
+await sleep(1500); const g1 = await V(() => window.__vj.renderer.info.memory.geometries);
+ok('Sin fugas: 30 disparos no crean geometrías nuevas', g1 - g0 <= 0, `${g0} → ${g1}`);
+await page.click('#shock-modes button[data-m="0"]'); await sleep(1500);
+ok('Modo «Apagada»: no queda ninguna onda activa', (await V(() => window.__vj.shock.activeCount)) === 0);
+await page.click('#shock-modes button[data-m="1"]');
+
 // icono 3D
 const logo = await V(() => { const i = document.querySelector('img.logo'); return { w: i && i.naturalWidth, ok: i && i.complete }; });
 ok('El logo 3D de la cabecera carga', logo.ok && logo.w >= 64, JSON.stringify(logo));

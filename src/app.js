@@ -4,10 +4,11 @@ import { EQ_NAMES, MESH_NAMES, PALETTES, PRESETS, PROFILES, EXPORT, defaultState
 import { AudioEngine } from './audio.js';
 import { SceneKit, buildEq, buildMesh } from './scenes.js';
 import { Recorder, supportedFormats } from './export.js';
+import { Shock, METALS, SHOCK_MODES } from './shock.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 const $ = (id) => document.getElementById(id);
-const STORE = 'tiktok-vj-studio-state-v3';
+const STORE = 'tiktok-vj-studio-state-v4';
 
 /* ---------------- estado ---------------- */
 function loadState() {
@@ -26,6 +27,9 @@ function loadState() {
     s.eq.speed = num(o.eq?.speed, 0, 3, s.eq.speed); s.eq.thick = num(o.eq?.thick, 0.5, 2.5, s.eq.thick);
     s.mesh.speed = num(o.mesh?.speed, 0.1, 3, s.mesh.speed); s.mesh.density = Math.round(num(o.mesh?.density, 10, 40, s.mesh.density));
     s.mesh.audio = num(o.mesh?.audio, 0, 2.5, s.mesh.audio);
+    s.shock.mode = Math.round(num(o.shock?.mode, 0, 4, s.shock.mode)); s.shock.metal = Math.round(num(o.shock?.metal, 0, METALS.length - 1, 0));
+    s.shock.intensity = num(o.shock?.intensity, 0.4, 2, 1); s.shock.size = num(o.shock?.size, 0.5, 1.6, 1);
+    for (const k of ['shake', 'auto']) if (typeof o.shock?.[k] === 'boolean') s.shock[k] = o.shock[k];
   } catch { /* estado corrupto: se usan los valores por defecto */ }
   return s;
 }
@@ -69,6 +73,7 @@ scene.add(ambient, hemi, key, pL1, pL2);
 // entorno de estudio: da reflejos y volumen a los metales (se genera una vez y se libera)
 { const pm = new THREE.PMREMGenerator(renderer), env = new RoomEnvironment(); scene.environment = pm.fromScene(env, 0.04).texture; scene.environmentIntensity = 0.2; env.dispose(); pm.dispose(); }
 const kit = new SceneKit(scene);
+const shock = new Shock(scene);
 
 const recorder = new Recorder();
 const audio = new AudioEngine();
@@ -114,7 +119,7 @@ function swapMesh() {
 /* ---------------- bucle ---------------- */
 const ctxEq = { t: 0, te: 0, dt: 0, bands: audio.bands, bass: 0, mids: 0, treble: 0, sens: 1, scale: 1, thick: 1, speed: 1 };
 const ctxMesh = { t: 0, tm: 0, dt: 0, bass: 0, speed: 1, react: 0 };
-let tAbs = 0, eqT = 0, meshT = 0, last = performance.now(), flash = 0, camDirty = true;
+let tAbs = 0, eqT = 0, meshT = 0, last = performance.now(), flash = 0, shake = 0, lastAuto = 0;
 let fpsFrames = 0, fpsT = last, uiT = 0, recFrames = 0;
 const stats = { fps: 0, frames: 0, kicks: 0, recFps: 0 };
 const meters = { bass: $('m-bass'), mids: $('m-mids'), treble: $('m-treble') };
@@ -141,8 +146,15 @@ function frame(now) {
   const gl = state.fx.glow ? 1 : 0.5;
   ambient.intensity = (0.18 + flash * 0.6) * Math.PI; key.intensity = 0.7 * Math.PI * (0.6 + gl * 0.4); pL1.intensity = 3 * Math.PI * gl * (1 + flash * 0.8); pL2.intensity = 4 * Math.PI * gl * (1 + flash * 0.5);
 
-  if (state.fx.cam) { camera.position.set(Math.sin(tAbs * 0.5) * 1.5, Math.cos(tAbs * 0.3) * 1.2, 14); camera.lookAt(0, 0, 0); camDirty = true; }
-  else if (camDirty) { camera.position.set(0, 0, 14); camera.lookAt(0, 0, 0); camDirty = false; }
+  // onda de choque: dispara con el bombo (o sola) y sacude la cámara
+  const sk = state.shock;
+  shock.mode = sk.mode; shock.metal = sk.metal; shock.intensity = sk.intensity; shock.size = sk.size;
+  if (sk.mode && audio.kick) { shock.fire(0.6 + audio.bass * 0.8); if (sk.shake) shake = Math.max(shake, 0.32 * sk.intensity); }
+  if (sk.mode && sk.auto && now - lastAuto > 1600 && !fz) { lastAuto = now; shock.fire(1); if (sk.shake) shake = Math.max(shake, 0.32 * sk.intensity); }
+  shock.update(dt);
+  shake *= Math.exp(-dt * 9); if (shake < 0.004) shake = 0;
+  const bx = state.fx.cam ? Math.sin(tAbs * 0.5) * 1.5 : 0, by = state.fx.cam ? Math.cos(tAbs * 0.3) * 1.2 : 0;
+  camera.position.set(bx + Math.sin(now * 0.091) * shake, by + Math.cos(now * 0.113) * shake, 14); camera.lookAt(0, 0, 0);
 
   Object.assign(ctxEq, { t: tAbs, te: eqT, dt, bass: audio.bass, mids: audio.mids, treble: audio.treble, sens: state.eq.sens, scale: state.eq.scale, thick: state.eq.thick, speed: state.eq.speed });
   eqBuilt.update(ctxEq);
@@ -234,6 +246,26 @@ document.querySelectorAll('input[data-bind]').forEach((inp) => {
 // efectos
 const fxBind = (id, key) => { const el = $(id); el.checked = state.fx[key]; el.addEventListener('change', () => { state.fx[key] = el.checked; applyColors(); persist(); }); };
 fxBind('fx-glow', 'glow'); fxBind('fx-flash', 'flash'); fxBind('fx-cam', 'cam');
+
+
+// onda de choque: modos, paleta metálica y controles
+const mkc = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+for (const m of SHOCK_MODES) { const bt = mkc('button', 'btn sm', m.key ? `${m.key} · ${m.name}` : m.name); bt.type = 'button'; bt.dataset.m = m.key; $('shock-modes').append(bt); }
+METALS.forEach((m, i) => { const bt = mkc('button'); bt.type = 'button'; bt.dataset.i = i; const g = mkc('span', 'gradbar'); g.style.background = `linear-gradient(90deg,${m.hi},${m.mid},${m.lo})`; bt.append(mkc('span', '', `${i + 1}. ${m.name}`), g); $('metal-list').append(bt); });
+function paintShock() {
+  const sk = state.shock;
+  document.querySelectorAll('#shock-modes button').forEach((b) => b.classList.toggle('on', Number(b.dataset.m) === sk.mode));
+  document.querySelectorAll('#metal-list button').forEach((b) => b.classList.toggle('on', Number(b.dataset.i) === sk.metal));
+  $('shock-desc').textContent = (SHOCK_MODES[sk.mode].desc) + (sk.mode ? '. Se dispara con cada golpe de bombo.' : '.');
+  $('shock-shake').checked = sk.shake; $('shock-auto').checked = sk.auto;
+  for (const id of ['btn-shock-fire']) $(id).disabled = !sk.mode;
+}
+$('shock-modes').addEventListener('click', (e) => { const b = e.target.closest('button[data-m]'); if (!b) return; state.shock.mode = Number(b.dataset.m); shock.setMode(state.shock.mode); paintShock(); persist(); if (state.shock.mode) shock.fire(1); });
+$('metal-list').addEventListener('click', (e) => { const b = e.target.closest('button[data-i]'); if (!b) return; state.shock.metal = Number(b.dataset.i); shock.setMetal(state.shock.metal); paintShock(); persist(); shock.fire(1); toast('Paleta metálica', METALS[state.shock.metal].name); });
+$('shock-shake').addEventListener('change', (e) => { state.shock.shake = e.target.checked; persist(); });
+$('shock-auto').addEventListener('change', (e) => { state.shock.auto = e.target.checked; persist(); });
+$('btn-shock-fire').addEventListener('click', () => { shock.fire(1); if (state.shock.shake) shake = Math.max(shake, 0.32 * state.shock.intensity); });
+shock.mode = state.shock.mode; shock.metal = state.shock.metal;
 
 // perfiles
 function paintProfile() {
@@ -409,11 +441,11 @@ function fit() {
 new ResizeObserver(fit).observe(stage);
 
 /* ---------------- arranque ---------------- */
-selectTab('presets'); paintStart(); paintProfile(); applyColors(); applyScale(); swapEq(); swapMesh(); paintAudio(); paintRec(); fit();
+selectTab('presets'); paintShock(); paintStart(); paintProfile(); applyColors(); applyScale(); swapEq(); swapMesh(); paintAudio(); paintRec(); fit();
 requestAnimationFrame(frame);
 toast('TikTok VJ Studio Pro', 'Motor 3D listo.');
 
 if (new URLSearchParams(location.search).has('test')) {
-  window.__vj = { THREE, state, audio, kit, renderer, scene, camera, stats, recorder, swapEq, swapMesh, applyColors, applyScale, selectTab,
+  window.__vj = { THREE, shock, METALS, state, audio, kit, renderer, scene, camera, stats, recorder, swapEq, swapMesh, applyColors, applyScale, selectTab,
     get eq() { return eqBuilt; }, get mesh() { return meshBuilt; }, startExport, stopExport };
 }

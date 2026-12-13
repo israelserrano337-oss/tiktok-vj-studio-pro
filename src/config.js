@@ -54,7 +54,8 @@ export function defaultState() {
     fft: 2048,
     fx: { glow: true, flash: true, cam: true },
     eq: { sens: 1.5, scale: 1, speed: 1, thick: 1.2 },
-    mesh: { speed: 1, density: 20, audio: 1.2 }
+    mesh: { speed: 1, density: 20, audio: 1.2 },
+    shock: { mode: 0, metal: 0, intensity: 1, size: 1, shake: true, auto: false }
   };
 }
 
