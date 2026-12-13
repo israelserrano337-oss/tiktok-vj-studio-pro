@@ -46,7 +46,7 @@ let renderer;
 try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
 } catch (e) {
-  document.body.insertAdjacentHTML('beforeend', '<p style="position:fixed;inset:80px 20px auto;color:#fca5a5">No se pudo iniciar WebGL en este equipo.</p>');
+  const m = document.createElement('p'); m.className = 'fatal'; m.textContent = 'No se pudo iniciar WebGL en este equipo.'; document.body.append(m);
   throw e;
 }
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
@@ -263,7 +263,7 @@ const formats = supportedFormats();
 const hasMp4 = formats.some((f) => f.ext === 'mp4');
 $('exp-format').innerHTML = formats.map((f, i) => `<option value="${i}">${f.label}</option>`).join('') || '<option value="-1">Sin formatos compatibles</option>';
 $('exp-note').textContent = !formats.length ? 'Este equipo no puede grabar vídeo desde el canvas.'
-  : hasMp4 ? 'MP4 H.264 disponible. Al exportar, la pista empieza desde el principio.' : 'Aviso: este equipo no puede grabar MP4 H.264; solo se ofrece WebM.';
+  : hasMp4 ? 'MP4 H.264 disponible. Al exportar, la pista empieza desde el principio. Se graba en tiempo real: 60 FPS no se ofrece porque en equipos como este el codificador pierde casi todos los fotogramas.' : 'Aviso: este equipo no puede grabar MP4 H.264; solo se ofrece WebM.';
 let recTimer = 0, exporting = false;
 
 function paintRec() {

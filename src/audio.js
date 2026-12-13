@@ -198,11 +198,11 @@ export class AudioEngine {
       for (let i = 0; i < NBANDS; i++) {
         const [a, b] = this._ranges[i];
         let s = 0; for (let k = a; k < b; k++) s += u[k];
-        const v = norm(s / (b - a) / 255);
+        const v = norm(s / (b - a) / 255, i / (NBANDS - 1));
         this.bands[i] = v > this.bands[i] ? v : this.bands[i] * decay;
       }
-      braw = norm(mean(u, this._bassR) / 255);
-      const mr = norm(mean(u, this._midR) / 255), tr = norm(mean(u, this._trebR) / 255);
+      braw = norm(mean(u, this._bassR) / 255, 0);
+      const mr = norm(mean(u, this._midR) / 255, 0.45), tr = norm(mean(u, this._trebR) / 255, 0.85);
       this.bass = braw > this.bass ? braw : this.bass * decay;
       this.mids = mr > this.mids ? mr : this.mids * decay;
       this.treble = tr > this.treble ? tr : this.treble * decay;
@@ -220,5 +220,6 @@ export class AudioEngine {
   }
 }
 
-function norm(v) { return clamp((v - 0.2) / 0.75, 0, 1); }
+// El espectro de la música cae con la frecuencia: se compensa la inclinación para que agudos y barras altas no queden muertos.
+function norm(v, f) { return clamp((v - (0.2 - 0.14 * f)) / (0.75 - 0.25 * f), 0, 1); }
 function mean(u, r) { let s = 0; for (let k = r[0]; k < r[1]; k++) s += u[k]; return s / (r[1] - r[0]); }

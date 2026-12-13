@@ -29,7 +29,8 @@ export class Recorder {
     // fotograma a petición: cada dibujo se envía una sola vez al codificador (sin muestreo por temporizador)
     const vt = canvas.captureStream(0).getVideoTracks()[0];
     this.track = vt; stream.addTrack(vt);
-    audioStream.getAudioTracks().forEach((t) => stream.addTrack(t));
+    // clones: al terminar se detienen solo las copias, no la pista del motor de audio (si no, la 2.ª exportación sale muda)
+    audioStream.getAudioTracks().forEach((t) => stream.addTrack(t.clone()));
     this.chunks = [];
     this.mr = new MediaRecorder(stream, { mimeType: fmt.mime, videoBitsPerSecond: 5_000_000, audioBitsPerSecond: 192_000 });
     this.mr.ondataavailable = (e) => { if (e.data && e.data.size > 0) this.chunks.push(e.data); };

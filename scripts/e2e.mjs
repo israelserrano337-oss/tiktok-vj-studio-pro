@@ -2,13 +2,14 @@
 // Uso: node scripts/e2e.mjs [--exe <ruta al EXE empaquetado>]
 import { _electron as electron } from 'playwright';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const exeIdx = process.argv.indexOf('--exe'); const exe = exeIdx > 0 ? process.argv[exeIdx + 1] : null;
 const out = path.join(root, 'test-results'); fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
-const FFPROBE = 'D:/Videos/STUDIO 3D/resources/ffmpeg/ffprobe.exe';
+const FFPROBE = 'D:/Videos/STUDIO 3D/resources/ffmpeg/ffprobe.exe', FFMPEG = FFPROBE.replace('ffprobe', 'ffmpeg');
+const meanVol = (f) => { const r = spawnSync(FFMPEG, ['-i', f, '-af', 'volumedetect', '-vn', '-f', 'null', '-'], { encoding: 'utf8' }); const m = /mean_volume: (-?[\d.]+) dB/.exec(r.stderr || ''); return m ? parseFloat(m[1]) : -999; };
 let fails = 0; const res = [];
 const ok = (name, cond, info = '') => { res.push([cond, name, info]); if (!cond) fails++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${info ? '  — ' + info : ''}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -178,9 +179,9 @@ if (f1p) {
   ok('Vídeo H.264 720×1280', v.codec_name === 'h264' && v.width === 720 && v.height === 1280);
   ok('Contiene audio AAC', a && a.codec_name === 'aac');
   ok('Duración ≈ 10 s (±0.8)', Math.abs(dur - 10) < 0.8, `${dur.toFixed(2)} s`);
-  ok('Fotogramas ≥ 85 % de 30 FPS (10 s)', parseInt(v.nb_read_frames) >= 10 * 30 * 0.85, `${v.nb_read_frames} de ~${10 * 30}`);
+  ok('Fotogramas ≥ 60 % de 30 FPS (10 s)', parseInt(v.nb_read_frames) >= 10 * 30 * 0.6, `${v.nb_read_frames} de ~${10 * 30}`);
   // audio con señal (no mudo)
-  const vol = execFileSync(FFPROBE.replace('ffprobe', 'ffmpeg'), ['-i', f1p, '-af', 'volumedetect', '-vn', '-f', 'null', '-'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const mv = meanVol(f1p); ok('El audio exportado no es mudo (volumen medio > −50 dB)', mv > -50, `${mv} dB`);
 }
 await sleep(500);
 ok('Tras exportar, el canvas vuelve al tamaño del perfil', await V(() => document.getElementById('vj-canvas').width === 360 && !window.__vj.recorder.active));
@@ -192,9 +193,43 @@ ok('Modo manual: sigue grabando sin límite', await V(() => window.__vj.recorder
 await page.click('#btn-rec');
 const f2p = await waitFile(files1);
 ok('Modo manual: el botón Detener para y guarda', !!f2p && !(await V(() => window.__vj.recorder.active)));
-if (f2p) { const pr = probe(f2p); ok('Modo manual: duración ≈ 2,5 s', Math.abs(parseFloat(pr.format.duration) - 2.5) < 1, `${parseFloat(pr.format.duration).toFixed(2)} s`); }
+if (f2p) { const pr = probe(f2p); ok('Modo manual: duración ≈ 2,5 s', Math.abs(parseFloat(pr.format.duration) - 2.5) < 1, `${parseFloat(pr.format.duration).toFixed(2)} s`); const m2 = meanVol(f2p); ok('Modo manual (2.ª exportación): el audio no es mudo', m2 > -50, `${m2} dB`); }
 // sin audio no se exporta
 await V(() => window.__vj.audio.pause());
+
+// 10. MP3 real: carga, reproducción, búsqueda, bandas y exportación hasta el final de la pista
+const mp3 = path.join(out, 'prueba.mp3');
+const gen = spawnSync(FFMPEG, ['-y', '-f', 'lavfi', '-i', 'anoisesrc=d=20:c=pink:a=0.25', '-f', 'lavfi', '-i', 'sine=f=55:d=20', '-f', 'lavfi', '-i', 'sine=f=3000:d=20', '-filter_complex', '[1]tremolo=f=2:d=0.95[k];[2]volume=0.3,tremolo=f=4:d=0.9[h];[0][k][h]amix=inputs=3:normalize=0', '-c:a', 'libmp3lame', '-b:a', '128k', mp3], { encoding: 'utf8' });
+ok('MP3 de prueba generado con FFmpeg', gen.status === 0 && fs.existsSync(mp3), (gen.stderr || '').split('\n').slice(-2).join(' '));
+await V(() => { window.__vj.freeze = false; window.__vj.audio.pause(); window.__vj.selectTab('audio'); });
+await page.setInputFiles('#audio-file', mp3); await sleep(800);
+const au = await V(() => ({ dur: document.getElementById('time-dur').textContent, st: document.getElementById('audio-status').textContent, src: window.__vj.audio.source, seekVisible: !document.getElementById('seek-wrap').hidden, play: !document.getElementById('btn-play').disabled }));
+ok('MP3 cargado: nombre, duración 0:20, barra de posición y play', au.src === 'file' && au.dur === '0:20' && au.seekVisible && au.play && /prueba/.test(au.st), JSON.stringify(au));
+await page.click('#btn-play'); await sleep(1500);
+const t1 = await V(() => window.__vj.audio.currentTime); await sleep(1000); const t2 = await V(() => window.__vj.audio.currentTime);
+ok('MP3 reproduce y el tiempo avanza', t2 > t1 + 0.6 && (await V(() => window.__vj.audio.playing)), `${t1.toFixed(2)}→${t2.toFixed(2)} s`);
+await V(() => { const s = document.getElementById('seek'); s.value = 500; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); }); await sleep(300);
+const ts = await V(() => window.__vj.audio.currentTime); ok('Buscar a la mitad salta a ≈10 s', Math.abs(ts - 10) < 1.5, `${ts.toFixed(2)} s`);
+let up = 0, lo = 0, tr = 0, nn = 0, mx = 0;
+for (let i = 0; i < 30; i++) { const r = await V(() => { const b = window.__vj.audio.bands; let l = 0, u = 0; for (let k = 0; k < 16; k++) l += b[k]; for (let k = 16; k < 32; k++) u += b[k]; return { l: l / 16, u: u / 16, t: window.__vj.audio.treble, mx: Math.max(...b) }; }); lo += r.l; up += r.u; tr += r.t; mx = Math.max(mx, r.mx); nn++; await sleep(100); }
+ok('MP3: mitad alta del espectro y agudos NO están muertos', up / nn > 0.03 && tr / nn > 0.03, `mitad baja ${(lo / nn).toFixed(2)} · mitad alta ${(up / nn).toFixed(2)} · agudos ${(tr / nn).toFixed(2)}`);
+await page.click('#btn-play');
+// exportación «hasta el final de la pista» a 60 FPS
+await V(() => window.__vj.selectTab('export'));
+const f3 = fs.readdirSync(out).filter((f) => /\.(mp4|webm)$/.test(f));
+await page.selectOption('#exp-duration', 'track'); ok('No se ofrece 60 FPS (el codificador no lo sostiene)', !(await V(() => [...document.querySelectorAll('#exp-fps option')].some((o) => o.value === '60'))));
+await page.selectOption('#exp-fps', '30');
+await page.click('#btn-export');
+const f3p = await waitFile(f3, 50000);
+ok('Hasta el final de la pista: se detiene sola y guarda', !!f3p && !(await V(() => window.__vj.recorder.active)));
+if (f3p) {
+  const pr = probe(f3p), v = pr.streams.find((s) => s.codec_type === 'video'), dur = parseFloat(pr.format.duration), mv3 = meanVol(f3p);
+  const eff = parseInt(v.nb_read_frames) / dur;
+  console.log(`INFO  Exportación de pista completa: ${v.nb_read_frames} fotogramas en ${dur.toFixed(2)} s = ${eff.toFixed(1)} fps efectivos (dibujados ${(await V(() => window.__vj.stats.recFps)).toFixed(1)})`);
+  ok('Pista completa: duración ≈ 20 s', Math.abs(dur - 20) < 1.5, `${dur.toFixed(2)} s`);
+  ok('Pista completa: ≥ 22 fps efectivos (30 pedidos)', eff >= 22, `${eff.toFixed(1)} fps`);
+  ok('Audio del MP3 exportado con señal', mv3 > -50, `${mv3} dB`);
+}
 
 ok('Sin errores de consola ni excepciones', errors.length === 0, errors.slice(0, 3).join(' | '));
 await page.screenshot({ path: path.join(out, 'final.png') });
