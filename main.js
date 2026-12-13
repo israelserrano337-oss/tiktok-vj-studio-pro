@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, session, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, screen, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -65,4 +65,25 @@ ipcMain.handle('save-video', async (_e, data, ext) => {
   await fs.promises.writeFile(r.filePath, buf);
   return { saved: true, path: r.filePath };
 });
+// Aviso de versión nueva: consulta la última release pública de GitHub (solo lectura, sin enviar datos).
+const REPO = 'israelserrano337-oss/tiktok-vj-studio-pro';
+const REL_PREFIX = `https://github.com/${REPO}/releases`;
+let lastReleaseUrl = null;
+const verParts = (v) => String(v).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+const isNewer = (a, b) => { const x = verParts(a), y = verParts(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+ipcMain.handle('check-update', async () => {
+  const url = process.env.VJ_UPDATE_URL || `https://api.github.com/repos/${REPO}/releases/latest`;
+  try {
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch(url, { signal: ctl.signal, headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'tiktok-vj-studio-pro' } });
+    clearTimeout(to);
+    if (r.status === 404) return { ok: false, error: 'No se pudo leer la release (el repositorio es privado o aún no hay ninguna).' };
+    if (!r.ok) return { ok: false, error: `GitHub respondió ${r.status}.` };
+    const j = await r.json(); const latest = String(j.tag_name || '').replace(/^v/i, '');
+    if (!/^\d+\.\d+\.\d+/.test(latest)) return { ok: false, error: 'Respuesta de GitHub no reconocida.' };
+    lastReleaseUrl = typeof j.html_url === 'string' && j.html_url.startsWith(REL_PREFIX) ? j.html_url : `${REL_PREFIX}/latest`;
+    return { ok: true, current: app.getVersion(), latest, newer: isNewer(latest, app.getVersion()), notes: String(j.body || '').slice(0, 600) };
+  } catch (e) { return { ok: false, error: 'Sin conexión o GitHub no responde.' }; }
+});
+ipcMain.handle('open-release', async () => { if (!lastReleaseUrl) return false; await shell.openExternal(lastReleaseUrl); return true; });
 ipcMain.handle('app-info', () => ({ version: app.getVersion(), electron: process.versions.electron }));

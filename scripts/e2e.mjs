@@ -1,5 +1,6 @@
 // Prueba real en Electron (Playwright): offline, controles, fugas, audio, exportación y ffprobe.
 // Uso: node scripts/e2e.mjs [--exe <ruta al EXE empaquetado>]
+import http from 'node:http';
 import { _electron as electron } from 'playwright';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -35,7 +36,7 @@ const frames = async (n = 3) => { const f0 = await V(() => window.__vj.stats.fra
 // 1. seguridad y offline
 ok('Título de ventana', (await page.title()) === 'TikTok VJ Studio Pro');
 ok('Sin require/process en el renderer', await V(() => typeof window.require === 'undefined' && typeof window.process === 'undefined'));
-ok('API expuesta mínima', JSON.stringify(await V(() => Object.keys(window.studio).sort())) === '["info","saveVideo"]');
+ok('API expuesta mínima', JSON.stringify(await V(() => Object.keys(window.studio).sort())) === '["checkUpdate","info","openRelease","saveVideo"]');
 const gl = await V(() => { const g = window.__vj.renderer.getContext(); return { ok: !!g, ver: g && g.getParameter(g.VERSION), r: g && g.getParameter(g.RENDERER) }; });
 ok('WebGL activo', gl.ok, `${gl.ver} · ${gl.r}`);
 ok('Cero peticiones de red (todo local)', remote.length === 0, remote.slice(0, 3).join(' '));
@@ -333,5 +334,25 @@ ok('Icono .ico con 256 px y tamaños pequeños', ico.readUInt16LE(2) === 1 && sz
 ok('Sin errores de consola ni excepciones', errors.length === 0, errors.slice(0, 3).join(' | '));
 await page.screenshot({ path: path.join(out, 'final.png') });
 await app.close();
+
+// aviso de versión nueva (servidor local que imita la API de GitHub)
+{
+  const cur = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+  let body = { tag_name: 'v99.0.0', html_url: 'https://github.com/israelserrano337-oss/tiktok-vj-studio-pro/releases/tag/v99.0.0', body: 'prueba' };
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(body)); }); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  process.env.VJ_UPDATE_URL = `http://127.0.0.1:${srv.address().port}/`;
+  const app2 = await electron.launch({ ...(exe ? { executablePath: exe } : { args: [root] }), env: { ...process.env, VJ_TEST: '1', VJ_TEST_SAVE_DIR: out } }); const pg2 = await app2.firstWindow();
+  await pg2.waitForFunction(() => window.__vj?.stats.frames > 3); await pg2.evaluate(() => window.__vj.selectTab('fx'));
+  await pg2.click('#btn-upd-check'); await sleep(1200);
+  const u1 = await pg2.evaluate(() => ({ st: document.getElementById('upd-status').textContent, get: !document.getElementById('btn-upd-get').disabled, badge: !document.getElementById('t-update').hidden }));
+  ok('Aviso: detecta una versión más nueva y activa el botón de descarga', /99\.0\.0/.test(u1.st) && u1.get && u1.badge, JSON.stringify(u1));
+  body = { ...body, tag_name: 'v' + cur }; await pg2.click('#btn-upd-check'); await sleep(1200);
+  const u2 = await pg2.evaluate(() => ({ st: document.getElementById('upd-status').textContent, get: !document.getElementById('btn-upd-get').disabled }));
+  ok('Aviso: con la misma versión dice «al día» y deshabilita el botón', /al d[ií]a/.test(u2.st) && !u2.get, JSON.stringify(u2));
+  srv.close(); await sleep(100);
+  await pg2.click('#btn-upd-check'); await sleep(1500);
+  ok('Aviso: sin conexión muestra un error y no se rompe', /Sin conexi|GitHub/.test(await pg2.evaluate(() => document.getElementById('upd-status').textContent)));
+  await app2.close(); delete process.env.VJ_UPDATE_URL;
+}
 console.log(`\n${res.length - fails}/${res.length} pruebas correctas`);
 process.exit(fails ? 1 : 0);

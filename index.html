@@ -19,7 +19,7 @@
   <div class="telemetry">
     <span class="dot" id="fps-dot"></span><span>FPS: <b id="t-fps">--</b></span>
     <span class="sep"></span><span>Perfil: <b id="t-profile">Equilibrado</b></span>
-    <span class="sep"></span><span>Paleta: <b id="t-palette" class="acc">Cyberpunk Neón</b></span>
+    <span class="sep"></span><span id="t-update" class="acc" hidden>● Versión nueva</span><span class="sep"></span><span>Paleta: <b id="t-palette" class="acc">Cyberpunk Neón</b></span>
   </div>
   <button id="btn-rec" class="btn rec" type="button"><span class="recdot"></span><span id="rec-text">REC 9:16</span></button>
 </header>
@@ -155,6 +155,16 @@
           <label class="chk"><span>Sacudida de cámara con el golpe</span><input type="checkbox" id="shock-shake"></label>
           <label class="chk"><span>Disparar también sin bombo (cada 1,6 s)</span><input type="checkbox" id="shock-auto"></label>
           <button class="btn" id="btn-shock-fire" type="button">Disparar ahora</button>
+        </div>
+        <div class="card" id="update-card">
+          <h2>Actualizaciones</h2>
+          <p class="hint" id="upd-status">Versión instalada: —</p>
+          <label class="chk"><span>Avisarme de versiones nuevas al abrir (consulta GitHub)</span><input type="checkbox" id="upd-auto"></label>
+          <div class="row2">
+            <button class="btn grow" id="btn-upd-check" type="button">Buscar actualizaciones</button>
+            <button class="btn grow" id="btn-upd-get" type="button" disabled>Descargar versión nueva</button>
+          </div>
+          <p class="hint">El botón abre la página de la release en tu navegador; tú descargas y ejecutas el instalador. No se envía ningún dato tuyo.</p>
         </div>
       </section>
 

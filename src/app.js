@@ -29,6 +29,7 @@ function loadState() {
     s.mesh.audio = num(o.mesh?.audio, 0, 2.5, s.mesh.audio);
     s.shock.mode = Math.round(num(o.shock?.mode, 0, 4, s.shock.mode)); s.shock.metal = Math.round(num(o.shock?.metal, 0, METALS.length - 1, 0));
     s.shock.intensity = num(o.shock?.intensity, 0.4, 2, 1); s.shock.size = num(o.shock?.size, 0.5, 1.6, 1);
+    s.updAuto = typeof o.updAuto === 'boolean' ? o.updAuto : true;
     for (const k of ['shake', 'auto']) if (typeof o.shock?.[k] === 'boolean') s.shock[k] = o.shock[k];
   } catch { /* estado corrupto: se usan los valores por defecto */ }
   return s;
@@ -267,6 +268,23 @@ $('shock-auto').addEventListener('change', (e) => { state.shock.auto = e.target.
 $('btn-shock-fire').addEventListener('click', () => { shock.fire(1); if (state.shock.shake) shake = Math.max(shake, 0.32 * state.shock.intensity); });
 shock.mode = state.shock.mode; shock.metal = state.shock.metal;
 
+/* ---------------- aviso de versión nueva ---------------- */
+let updNewer = false;
+async function checkUpdate(silent) {
+  const st = $('upd-status'); st.textContent = 'Buscando…'; $('btn-upd-check').disabled = true;
+  const r = await window.studio.checkUpdate(); $('btn-upd-check').disabled = false;
+  if (!r.ok) { st.textContent = r.error; if (!silent) toast('Actualizaciones', r.error, true); return r; }
+  updNewer = r.newer; $('btn-upd-get').disabled = !r.newer; $('btn-upd-get').textContent = r.newer ? `Descargar versión ${r.latest}` : 'Descargar versión nueva';
+  st.textContent = r.newer ? `Hay una versión nueva: ${r.latest} (tienes ${r.current}).` : `Estás al día (versión ${r.current}).`;
+  if (r.newer) { toast('Versión nueva disponible', `${r.latest}: abre Efectos → Actualizaciones`); $('t-update').hidden = false; } else if (!silent) toast('Actualizaciones', 'Ya tienes la última versión');
+  return r;
+}
+$('btn-upd-check').addEventListener('click', () => checkUpdate(false));
+$('btn-upd-get').addEventListener('click', () => window.studio.openRelease());
+$('upd-auto').checked = state.updAuto; $('upd-auto').addEventListener('change', (e) => { state.updAuto = e.target.checked; persist(); });
+window.studio.info().then((i) => { $('upd-status').textContent = `Versión instalada: ${i.version}`; });
+if (state.updAuto && (!new URLSearchParams(location.search).has('test'))) setTimeout(() => checkUpdate(true), 2500);
+
 // perfiles
 function paintProfile() {
   document.querySelectorAll('#profile-btns button').forEach((b) => b.classList.toggle('on', b.dataset.profile === state.profile));
@@ -446,6 +464,6 @@ requestAnimationFrame(frame);
 toast('TikTok VJ Studio Pro', 'Motor 3D listo.');
 
 if (new URLSearchParams(location.search).has('test')) {
-  window.__vj = { THREE, shock, METALS, state, audio, kit, renderer, scene, camera, stats, recorder, swapEq, swapMesh, applyColors, applyScale, selectTab,
+  window.__vj = { checkUpdate, THREE, shock, METALS, state, audio, kit, renderer, scene, camera, stats, recorder, swapEq, swapMesh, applyColors, applyScale, selectTab,
     get eq() { return eqBuilt; }, get mesh() { return meshBuilt; }, startExport, stopExport };
 }
