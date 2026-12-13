@@ -19,6 +19,7 @@ function createWindow() {
     show: false,
     autoHideMenuBar: true,
     title: 'TikTok VJ Studio Pro',
+    icon: fs.existsSync(path.join(__dirname, 'build', 'icon.png')) ? path.join(__dirname, 'build', 'icon.png') : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

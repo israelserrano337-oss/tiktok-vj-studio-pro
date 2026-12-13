@@ -10,7 +10,7 @@
 <body>
 <header class="top">
   <div class="brand">
-    <div class="logo" aria-hidden="true">◆</div>
+    <img class="logo" src="./src/assets/icon.png" alt="" width="40" height="40">
     <div>
       <h1>TIKTOK VJ STUDIO <span class="pro">PRO</span></h1>
       <p>Motor 3D volumétrico · Presets y paletas</p>
@@ -57,8 +57,9 @@
             <button id="btn-play" class="btn ok" type="button" disabled aria-label="Reproducir o pausar">▶</button>
           </div>
           <div id="seek-wrap" hidden>
-            <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posición">
-            <div class="time"><span id="time-cur">0:00</span><span id="time-dur">0:00</span></div>
+            <canvas id="wave-a" class="wave" height="64" aria-label="Onda de la canción: haz clic para saltar y fijar el inicio"></canvas>
+            <div class="time"><span id="time-cur">0:00</span><span id="start-info-a">Inicio de grabación: 0:00</span><span id="time-dur">0:00</span></div>
+            <p class="hint">Haz clic o arrastra sobre la onda: la música salta ahí y ese punto será el inicio de la grabación.</p>
           </div>
         </div>
         <div class="card">
@@ -150,16 +151,30 @@
           <h2>Exportador de vídeo 9:16</h2>
           <p class="hint">Captura vertical 720×1280 con el audio sincronizado. Se graba en tiempo real: el vídeo dura lo que dura la grabación.</p>
           <label class="ctl"><span>Formato de salida</span><select id="exp-format"></select></label>
-          <label class="ctl"><span>Duración</span>
-            <select id="exp-duration">
-              <option value="15">15 segundos</option>
-              <option value="30">30 segundos</option>
-              <option value="45">45 segundos</option>
-              <option value="60">60 segundos</option>
-              <option value="track">Hasta el final de la pista</option>
-              <option value="manual">Manual (parar con el botón)</option>
-            </select>
-          </label>
+          <div class="ctl"><span>Duración de la grabación</span><output id="dur-out">30 s</output></div>
+          <div class="chips" id="dur-chips" role="group" aria-label="Duración">
+            <button class="btn sm" data-v="15" type="button">15 s</button>
+            <button class="btn sm on" data-v="30" type="button">30 s</button>
+            <button class="btn sm" data-v="45" type="button">45 s</button>
+            <button class="btn sm" data-v="60" type="button">60 s</button>
+            <button class="btn sm" data-v="track" type="button">Pista</button>
+            <button class="btn sm" data-v="manual" type="button">Manual</button>
+          </div>
+          <select id="exp-duration" class="vh" tabindex="-1" aria-hidden="true">
+            <option value="15">15 segundos</option><option value="30" selected>30 segundos</option><option value="45">45 segundos</option><option value="60">60 segundos</option>
+            <option value="track">Hasta el final de la pista</option><option value="manual">Manual (parar con el botón)</option>
+          </select>
+          <div id="start-card">
+            <div class="ctl"><span>Inicio de la música en el vídeo</span><output id="start-out">0:00</output></div>
+            <canvas id="wave-e" class="wave" height="64" aria-label="Onda de la canción: elige el inicio"></canvas>
+            <div class="row2 startrow">
+              <label class="mini">min <input type="number" id="start-min" min="0" max="999" step="1" value="0"></label>
+              <label class="mini">seg <input type="number" id="start-sec" min="0" max="59.9" step="0.5" value="0"></label>
+              <button class="btn sm grow" id="btn-start-here" type="button">Posición actual</button>
+              <button class="btn sm" id="btn-start-zero" type="button">Inicio</button>
+            </div>
+            <p class="hint" id="start-note">Carga una canción para elegir desde dónde empieza.</p>
+          </div>
           <label class="ctl"><span>Fotogramas por segundo</span>
             <select id="exp-fps"><option value="30" selected>30 FPS (recomendado)</option><option value="24">24 FPS (equipos muy justos)</option></select>
           </label>

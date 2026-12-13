@@ -29,6 +29,7 @@ await page.evaluate(() => localStorage.clear());
 const V = (fn, arg) => page.evaluate(fn, arg);
 const shot = async () => md5(await page.locator('#vj-canvas').screenshot());
 const set = (path_, v) => V(([p, val]) => { const [g, k] = p.split('.'); const el = document.querySelector(`input[data-bind="${p}"]`); el.value = val; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return window.__vj.state[g][k]; }, [path_, v]);
+const setSel = (id, v) => V(([i, x]) => { const s = document.getElementById(i); if (![...s.options].some((o) => o.value === x)) s.insertAdjacentHTML('beforeend', `<option value="${x}">${x}</option>`); s.value = x; s.dispatchEvent(new Event('change', { bubbles: true })); }, [id, v]);
 const frames = async (n = 3) => { const f0 = await V(() => window.__vj.stats.frames); await page.waitForFunction((x) => window.__vj.stats.frames >= x, f0 + n); };
 
 // 1. seguridad y offline
@@ -188,11 +189,10 @@ ok('Rendimiento ≥ 24 FPS en perfil alto', fps >= 24, `${fps.toFixed(1)} FPS`);
 
 // 9. exportación real
 await V(() => window.__vj.selectTab('fx')); await page.click('#profile-btns button[data-profile="bajo"]');
-await V(() => { document.getElementById('exp-duration').insertAdjacentHTML('beforeend', '<option value="10">10 s (prueba)</option>'); });
 await V(() => window.__vj.selectTab('export'));
 const fmts = await V(() => [...document.querySelectorAll('#exp-format option')].map((o) => o.textContent));
 ok('Hay formato MP4 H.264 soportado', fmts.some((f) => /MP4/.test(f)), fmts.join(' | '));
-await page.selectOption('#exp-duration', '10'); await page.selectOption('#exp-fps', '30');
+await setSel('exp-duration', '10'); await setSel('exp-fps', '30');
 const files0 = fs.readdirSync(out).filter((f) => /\.(mp4|webm)$/.test(f));
 await page.click('#btn-export'); await sleep(1200);
 const during = await V(() => ({ w: document.getElementById('vj-canvas').width, h: document.getElementById('vj-canvas').height, rec: window.__vj.recorder.active, txt: document.getElementById('btn-export').textContent }));
@@ -216,7 +216,7 @@ if (f1p) {
 await sleep(500);
 ok('Tras exportar, el canvas vuelve al tamaño del perfil', await V(() => document.getElementById('vj-canvas').width === 360 && !window.__vj.recorder.active));
 // modo manual con botón Detener
-await page.selectOption('#exp-duration', 'manual');
+await setSel('exp-duration', 'manual');
 const files1 = fs.readdirSync(out).filter((f) => /\.(mp4|webm)$/.test(f));
 await page.click('#btn-rec'); await sleep(2500);
 ok('Modo manual: sigue grabando sin límite', await V(() => window.__vj.recorder.active));
@@ -229,7 +229,7 @@ await V(() => window.__vj.audio.pause());
 
 // 10. MP3 real: carga, reproducción, búsqueda, bandas y exportación hasta el final de la pista
 const mp3 = path.join(out, 'prueba.mp3');
-const gen = spawnSync(FFMPEG, ['-y', '-f', 'lavfi', '-i', 'anoisesrc=d=20:c=pink:a=0.25', '-f', 'lavfi', '-i', 'sine=f=55:d=20', '-f', 'lavfi', '-i', 'sine=f=3000:d=20', '-filter_complex', '[1]tremolo=f=2:d=0.95[k];[2]volume=0.3,tremolo=f=4:d=0.9[h];[0][k][h]amix=inputs=3:normalize=0', '-c:a', 'libmp3lame', '-b:a', '128k', mp3], { encoding: 'utf8' });
+const gen = spawnSync(FFMPEG, ['-y', '-f', 'lavfi', '-i', 'anoisesrc=d=20:c=pink:a=0.25', '-f', 'lavfi', '-i', 'sine=f=55:d=20', '-f', 'lavfi', '-i', 'sine=f=3000:d=20', '-filter_complex', '[1]tremolo=f=2:d=0.95[k];[2]volume=0.3,tremolo=f=4:d=0.9[h];[0][k][h]amix=inputs=3:normalize=0[m];[m]volume=\'if(lt(t,10),0.12,1)\':eval=frame', '-c:a', 'libmp3lame', '-b:a', '128k', mp3], { encoding: 'utf8' });
 ok('MP3 de prueba generado con FFmpeg', gen.status === 0 && fs.existsSync(mp3), (gen.stderr || '').split('\n').slice(-2).join(' '));
 await V(() => { window.__vj.freeze = false; window.__vj.audio.pause(); window.__vj.selectTab('audio'); });
 await page.setInputFiles('#audio-file', mp3); await sleep(800);
@@ -238,17 +238,29 @@ ok('MP3 cargado: nombre, duración 0:20, barra de posición y play', au.src === 
 await page.click('#btn-play'); await sleep(1500);
 const t1 = await V(() => window.__vj.audio.currentTime); await sleep(1000); const t2 = await V(() => window.__vj.audio.currentTime);
 ok('MP3 reproduce y el tiempo avanza', t2 > t1 + 0.6 && (await V(() => window.__vj.audio.playing)), `${t1.toFixed(2)}→${t2.toFixed(2)} s`);
-await V(() => { const s = document.getElementById('seek'); s.value = 500; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); }); await sleep(300);
-const ts = await V(() => window.__vj.audio.currentTime); ok('Buscar a la mitad salta a ≈10 s', Math.abs(ts - 10) < 1.5, `${ts.toFixed(2)} s`);
+const wbox = await page.locator('#wave-a').boundingBox();
+const waveInk = await V(() => { const c = document.getElementById('wave-a'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return { n, peaks: !!window.__vj.audio.peaks }; });
+ok('La onda de la canción se dibuja (picos calculados y píxeles pintados)', waveInk.peaks && waveInk.n > 2000, JSON.stringify(waveInk));
+await page.mouse.click(wbox.x + wbox.width * 0.5, wbox.y + 30); await sleep(400);
+const ts = await V(() => ({ t: window.__vj.audio.currentTime, s: window.__vj.audio.startAt, info: document.getElementById('start-info-a').textContent }));
+ok('Clic en la onda salta a ≈10 s y fija el inicio de grabación', Math.abs(ts.t - 10) < 1.5 && Math.abs(ts.s - 10) < 0.5 && /0:10|0:09|0:11/.test(ts.info), JSON.stringify(ts));
 let up = 0, lo = 0, tr = 0, nn = 0, mx = 0;
 for (let i = 0; i < 30; i++) { const r = await V(() => { const b = window.__vj.audio.bands; let l = 0, u = 0; for (let k = 0; k < 16; k++) l += b[k]; for (let k = 16; k < 32; k++) u += b[k]; return { l: l / 16, u: u / 16, t: window.__vj.audio.treble, mx: Math.max(...b) }; }); lo += r.l; up += r.u; tr += r.t; mx = Math.max(mx, r.mx); nn++; await sleep(100); }
 ok('MP3: mitad alta del espectro y agudos NO están muertos', up / nn > 0.03 && tr / nn > 0.03, `mitad baja ${(lo / nn).toFixed(2)} · mitad alta ${(up / nn).toFixed(2)} · agudos ${(tr / nn).toFixed(2)}`);
 await page.click('#btn-play');
-// exportación «hasta el final de la pista» a 60 FPS
+// selector de duración con botones
 await V(() => window.__vj.selectTab('export'));
+const chipOk = [];
+for (const v of ['15', '30', '45', '60']) { await page.click(`#dur-chips button[data-v="${v}"]`); chipOk.push(await V(() => ({ sel: document.getElementById('exp-duration').value, out: document.getElementById('dur-out').textContent, on: document.querySelector('#dur-chips .on')?.dataset.v }))); }
+ok('Botones 15/30/45/60 s fijan la duración', chipOk.every((r, i) => r.sel === ['15', '30', '45', '60'][i] && r.out === ['15', '30', '45', '60'][i] + ' s' && r.on === r.sel), JSON.stringify(chipOk.map((r) => r.out)));
+await page.click('#dur-chips button[data-v="track"]');
+ok('Desde 0:10 en una pista de 0:20, «Pista» avisa de 0:10 restantes', /0:10/.test(await V(() => document.getElementById('start-note').textContent)), await V(() => document.getElementById('start-note').textContent));
+await page.click('#btn-start-zero');
+ok('Botón «Inicio» devuelve el inicio a 0:00', (await V(() => window.__vj.audio.startAt)) === 0);
+// exportación «hasta el final de la pista»
 const f3 = fs.readdirSync(out).filter((f) => /\.(mp4|webm)$/.test(f));
-await page.selectOption('#exp-duration', 'track'); ok('No se ofrece 60 FPS (el codificador no lo sostiene)', !(await V(() => [...document.querySelectorAll('#exp-fps option')].some((o) => o.value === '60'))));
-await page.selectOption('#exp-fps', '30');
+await setSel('exp-duration', 'track'); ok('No se ofrece 60 FPS (el codificador no lo sostiene)', !(await V(() => [...document.querySelectorAll('#exp-fps option')].some((o) => o.value === '60'))));
+await setSel('exp-fps', '30');
 await page.click('#btn-export');
 const f3p = await waitFile(f3, 50000);
 ok('Hasta el final de la pista: se detiene sola y guarda', !!f3p && !(await V(() => window.__vj.recorder.active)));
@@ -261,6 +273,27 @@ if (f3p) {
   ok('Audio del MP3 exportado con señal', mv3 > -50, `${mv3} dB`);
 }
 
+// inicio de la música en cualquier punto: 4 s desde 2 s (parte baja) frente a 4 s desde 12 s (parte alta)
+await setSel('exp-duration', '4');
+const exportFrom = async (sec) => {
+  await V((s) => { const a = window.__vj.audio; a.startAt = s; document.getElementById('start-min').value = 0; document.getElementById('start-sec').value = s; document.getElementById('start-sec').dispatchEvent(new Event('change')); }, sec);
+  const before = fs.readdirSync(out).filter((f) => /\.(mp4|webm)$/.test(f));
+  await page.click('#btn-export'); const f = await waitFile(before, 40000); return f;
+};
+const fa = await exportFrom(2), fb = await exportFrom(12);
+if (fa && fb) { const va = meanVol(fa), vb = meanVol(fb), da = parseFloat(probe(fa).format.duration), db = parseFloat(probe(fb).format.duration);
+  ok('Inicio en 0:02 vs 0:12: el segundo clip suena claramente más fuerte (la canción cambia a los 10 s)', vb - va > 8, `${va} dB → ${vb} dB`);
+  ok('Ambos clips duran ≈ 4 s', Math.abs(da - 4) < 0.9 && Math.abs(db - 4) < 0.9, `${da.toFixed(2)} s y ${db.toFixed(2)} s`); } else ok('Exportaciones con inicio personalizado', false, 'no se guardaron');
+// «Pista» desde 0:10 dura ≈ 10 s
+await setSel('exp-duration', 'track');
+const fc = await exportFrom(10);
+if (fc) { const dc = parseFloat(probe(fc).format.duration); ok('«Pista» desde 0:10 dura ≈ 10 s y para sola', Math.abs(dc - 10) < 1.5 && !(await V(() => window.__vj.recorder.active)), `${dc.toFixed(2)} s`); } else ok('«Pista» desde 0:10', false, 'no guardó');
+
+// icono 3D
+const logo = await V(() => { const i = document.querySelector('img.logo'); return { w: i && i.naturalWidth, ok: i && i.complete }; });
+ok('El logo 3D de la cabecera carga', logo.ok && logo.w >= 64, JSON.stringify(logo));
+const ico = fs.readFileSync(path.join(root, 'build/icon.ico')); const nIco = ico.readUInt16LE(4); const szs = []; for (let i = 0; i < nIco; i++) szs.push(ico[6 + i * 16] || 256);
+ok('Icono .ico con 256 px y tamaños pequeños', ico.readUInt16LE(2) === 1 && szs.includes(256) && szs.includes(16) && szs.includes(32), szs.join(','));
 ok('Sin errores de consola ni excepciones', errors.length === 0, errors.slice(0, 3).join(' | '));
 await page.screenshot({ path: path.join(out, 'final.png') });
 await app.close();

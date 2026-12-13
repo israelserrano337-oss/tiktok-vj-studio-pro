@@ -161,13 +161,13 @@ function frame(now) {
   if (now - uiT >= 50) { uiT = now; updateAudioUi(now); }
 }
 
-let seekDrag = false;
 function updateAudioUi(now) {
+  if (activeTab === 'audio' || activeTab === 'export') drawWaves();
   if (activeTab !== 'audio') return;
   for (const k of ['bass', 'mids', 'treble']) { const v = audio[k]; meters[k].style.transform = `scaleX(${v.toFixed(3)})`; mv[k].textContent = `${Math.round(v * 100)}%`; }
   const hit = now < kickTxtUntil;
   if (hit !== kickEl.classList.contains('hit')) { kickEl.classList.toggle('hit', hit); kickEl.textContent = hit ? 'KICK!' : 'STANDBY'; }
-  if (audio.source === 'file' && !seekDrag) { $('seek').value = audio.duration ? Math.round((audio.currentTime / audio.duration) * 1000) : 0; $('time-cur').textContent = formatTime(audio.currentTime); }
+  if (audio.source === 'file') $('time-cur').textContent = formatTime(audio.currentTime);
 }
 
 /* ---------------- interfaz ---------------- */
@@ -268,17 +268,74 @@ $('btn-synth').addEventListener('click', async () => {
   catch (err) { toast('Error de audio', err.message, true); }
 });
 $('btn-play').addEventListener('click', async () => { try { await audio.toggle(); } catch (err) { toast('Error de audio', err.message, true); } });
-$('seek').addEventListener('input', (e) => { seekDrag = true; $('time-cur').textContent = formatTime((Number(e.target.value) / 1000) * audio.duration); });
-$('seek').addEventListener('change', (e) => { audio.seek((Number(e.target.value) / 1000) * audio.duration); seekDrag = false; });
 $('fft').value = String(state.fft);
 $('fft').addEventListener('change', (e) => { state.fft = Number(e.target.value); audio.setFft(state.fft); persist(); });
+
+
+/* ---------------- onda y punto de inicio ---------------- */
+const fmtT = (t) => formatTime(t);
+function drawWave(cv) {
+  const w = cv.clientWidth || 300, h = 64;
+  if (cv.width !== w) cv.width = w;
+  const x = cv.getContext('2d'), dur = audio.duration;
+  x.clearRect(0, 0, w, h);
+  const pk = audio.peaks;
+  if (pk && dur) {
+    const g = x.createLinearGradient(0, 0, w, 0); g.addColorStop(0, state.eqPal.a); g.addColorStop(1, state.eqPal.b);
+    x.fillStyle = g; const bw = w / pk.length;
+    for (let i = 0; i < pk.length; i++) { const v = Math.max(1, pk[i] * (h / 2 - 3)); x.fillRect(i * bw, h / 2 - v, Math.max(1, bw - 0.5), v * 2); }
+  } else { x.fillStyle = '#26264d'; x.fillRect(0, h / 2 - 1, w, 2); }
+  if (!dur) return;
+  // ventana de grabación
+  const target = recTarget();
+  const x0 = (audio.startAt / dur) * w, x1 = Math.min(w, ((audio.startAt + (target || dur - audio.startAt)) / dur) * w);
+  x.fillStyle = 'rgba(255,0,144,.16)'; x.fillRect(x0, 0, Math.max(2, x1 - x0), h);
+  x.fillStyle = '#ff0090'; x.fillRect(x0 - 1, 0, 2, h); x.fillRect(x0 - 1, 0, 9, 5);
+  const px = (audio.currentTime / dur) * w; x.fillStyle = '#fff'; x.fillRect(px - 1, 0, 2, h);
+}
+function drawWaves() { if (audio.source !== 'file') return; if (activeTab === 'audio') drawWave($('wave-a')); else if (activeTab === 'export') drawWave($('wave-e')); }
+function recTarget() { const v = $('exp-duration').value; const rem = Math.max(0, audio.duration - audio.startAt); return v === 'manual' ? 0 : v === 'track' ? rem : Math.min(Number(v), rem || Number(v)); }
+function paintStart() {
+  const has = audio.source === 'file', dur = audio.duration;
+  $('start-out').textContent = has ? fmtT(audio.startAt) : '0:00';
+  $('start-info-a').textContent = `Inicio de grabación: ${fmtT(audio.startAt)}`;
+  const m = Math.floor(audio.startAt / 60), sc = Math.floor((audio.startAt - m * 60) * 10) / 10;
+  if (document.activeElement !== $('start-min')) $('start-min').value = m; if (document.activeElement !== $('start-sec')) $('start-sec').value = sc;
+  for (const id of ['start-min', 'start-sec', 'btn-start-here', 'btn-start-zero']) $(id).disabled = !has;
+  const sel = $('exp-duration').value, want = sel === 'manual' ? 0 : sel === 'track' ? dur - audio.startAt : Number(sel), rem = dur - audio.startAt;
+  $('start-note').textContent = !has ? 'Con el Beat Synth no hay punto de inicio. Carga una canción para elegirlo.'
+    : sel === 'manual' ? `La música empezará en ${fmtT(audio.startAt)} y grabará hasta que pulses Detener (o acabe la pista).`
+    : want > rem + 0.05 ? `Desde ${fmtT(audio.startAt)} solo quedan ${fmtT(rem)}: el vídeo durará ${fmtT(rem)}.` : `La música empezará en ${fmtT(audio.startAt)} y el vídeo durará ${fmtT(Math.max(0, want))}.`;
+  $('dur-out').textContent = sel === 'track' ? 'Pista completa' : sel === 'manual' ? 'Manual' : `${sel} s`;
+  document.querySelectorAll('#dur-chips button').forEach((bt) => bt.classList.toggle('on', bt.dataset.v === sel));
+}
+function setStart(t, seek = true) {
+  if (audio.source !== 'file' || !audio.duration) return;
+  audio.startAt = clamp(t, 0, Math.max(0, audio.duration - 0.5)); paintStart(); drawWaves();
+  if (seek) audio.seek(audio.startAt);
+}
+for (const id of ['wave-a', 'wave-e']) {
+  const cv = $(id); let down = false;
+  const at = (e) => { const r = cv.getBoundingClientRect(); return clamp((e.clientX - r.left) / r.width, 0, 1) * audio.duration; };
+  cv.addEventListener('pointerdown', (e) => { if (audio.source !== 'file') return; down = true; cv.setPointerCapture(e.pointerId); setStart(at(e)); });
+  cv.addEventListener('pointermove', (e) => { if (down) setStart(at(e)); });
+  cv.addEventListener('pointerup', () => { down = false; });
+  cv.addEventListener('pointercancel', () => { down = false; });
+}
+const fromInputs = () => setStart((Number($('start-min').value) || 0) * 60 + (Number($('start-sec').value) || 0));
+$('start-min').addEventListener('change', fromInputs); $('start-sec').addEventListener('change', fromInputs);
+$('btn-start-here').addEventListener('click', () => setStart(audio.currentTime, false));
+$('btn-start-zero').addEventListener('click', () => setStart(0));
+$('dur-chips').addEventListener('click', (e) => { const bt = e.target.closest('button[data-v]'); if (!bt) return; $('exp-duration').value = bt.dataset.v; paintStart(); drawWaves(); });
+$('exp-duration').addEventListener('change', () => { paintStart(); drawWaves(); });
+const _onChange = audio.onChange; audio.onChange = () => { _onChange(); paintStart(); if (activeTab === 'audio' || activeTab === 'export') drawWaves(); };
 
 /* ---------------- exportación ---------------- */
 const formats = supportedFormats();
 const hasMp4 = formats.some((f) => f.ext === 'mp4');
 $('exp-format').innerHTML = formats.map((f, i) => `<option value="${i}">${f.label}</option>`).join('') || '<option value="-1">Sin formatos compatibles</option>';
 $('exp-note').textContent = !formats.length ? 'Este equipo no puede grabar vídeo desde el canvas.'
-  : hasMp4 ? 'MP4 H.264 disponible. Al exportar, la pista empieza desde el principio. Se graba en tiempo real: 60 FPS no se ofrece porque en equipos como este el codificador pierde casi todos los fotogramas.' : 'Aviso: este equipo no puede grabar MP4 H.264; solo se ofrece WebM.';
+  : hasMp4 ? 'MP4 H.264 disponible. Se graba en tiempo real: 60 FPS no se ofrece porque en equipos como este el codificador pierde casi todos los fotogramas.' : 'Aviso: este equipo no puede grabar MP4 H.264; solo se ofrece WebM.';
 let recTimer = 0, exporting = false;
 
 function paintRec() {
@@ -294,15 +351,17 @@ async function startExport() {
   if (!audio.hasSource) return toast('Falta el audio', 'Carga una canción o activa el Beat Synth antes de exportar.', true);
   const fmt = formats[Number($('exp-format').value)] || formats[0];
   const fps = Number($('exp-fps').value), dsel = $('exp-duration').value;
-  const target = dsel === 'manual' ? 0 : dsel === 'track' ? (audio.source === 'file' ? audio.duration : 60) : Number(dsel);
+  const startAt = audio.source === 'file' ? audio.startAt : 0;
+  const remaining = audio.source === 'file' ? Math.max(1, audio.duration - startAt) : 60;
+  const target = dsel === 'manual' ? 0 : dsel === 'track' ? remaining : Math.min(Number(dsel), audio.source === 'file' ? remaining : Infinity);
   try {
     exporting = true;
     audio.init(); await audio.ctx.resume();
-    if (audio.source === 'file') await audio.play(true); else if (!audio.playing) await audio.play();
+    if (audio.source === 'file') { audio.pause(); await audio.seekTo(startAt); await audio.play(false); } else if (!audio.playing) await audio.play();
     sizeW = 0; recorder.active = true; applyScale(); recorder.active = false;   // fija 720×1280 antes de capturar
     recFrames = 0; last = performance.now();
     recorder.start(canvas, audio.dest.stream, fps, fmt);
-    recorder.target = target; recorder.autoStopOnEnd = dsel === 'track' && audio.source === 'file';
+    recorder.target = target; recorder.autoStopOnEnd = audio.source === 'file';
     exporting = false;
     paintRec();
     clearInterval(recTimer);
@@ -350,11 +409,11 @@ function fit() {
 new ResizeObserver(fit).observe(stage);
 
 /* ---------------- arranque ---------------- */
-selectTab('presets'); paintProfile(); applyColors(); applyScale(); swapEq(); swapMesh(); paintAudio(); paintRec(); fit();
+selectTab('presets'); paintStart(); paintProfile(); applyColors(); applyScale(); swapEq(); swapMesh(); paintAudio(); paintRec(); fit();
 requestAnimationFrame(frame);
 toast('TikTok VJ Studio Pro', 'Motor 3D listo.');
 
 if (new URLSearchParams(location.search).has('test')) {
-  window.__vj = { state, audio, kit, renderer, scene, camera, stats, recorder, swapEq, swapMesh, applyColors, applyScale, selectTab,
+  window.__vj = { THREE, state, audio, kit, renderer, scene, camera, stats, recorder, swapEq, swapMesh, applyColors, applyScale, selectTab,
     get eq() { return eqBuilt; }, get mesh() { return meshBuilt; }, startExport, stopExport };
 }

@@ -21,6 +21,8 @@ export class AudioEngine {
     this._synthTimer = null;
     this._objectUrl = null;
     this.fftSize = 2048;
+    this.startAt = 0;      // punto de la canción donde empieza la grabación
+    this.peaks = null;     // resumen de la onda para dibujarla
   }
 
   init() {
@@ -78,6 +80,36 @@ export class AudioEngine {
   get duration() { return this.source === 'file' && this.el && isFinite(this.el.duration) ? this.el.duration : 0; }
   seek(t) { if (this.source === 'file') this.el.currentTime = clamp(t, 0, this.duration); }
 
+  // Salta y espera a que el elemento termine de buscar (para empezar a grabar justo ahí).
+  seekTo(t) {
+    return new Promise((res) => {
+      if (this.source !== 'file') return res();
+      const el = this.el, target = clamp(t, 0, this.duration || 0);
+      if (Math.abs(el.currentTime - target) < 0.02) return res();
+      const done = () => { el.removeEventListener('seeked', done); clearTimeout(to); res(); };
+      const to = setTimeout(done, 2000);
+      el.addEventListener('seeked', done); el.currentTime = target;
+    });
+  }
+
+  // Resumen de la onda (picos por tramo). Se omite en archivos muy grandes para no gastar memoria.
+  async computePeaks(file, buckets = 900) {
+    this.peaks = null;
+    if (file.size > 60 * 1024 * 1024) return;
+    try {
+      const ab = await file.arrayBuffer();
+      const buf = await this.ctx.decodeAudioData(ab);
+      const n = buf.length, step = Math.max(1, Math.floor(n / buckets)), out = new Float32Array(buckets);
+      const chs = [];
+      for (let c = 0; c < buf.numberOfChannels; c++) chs.push(buf.getChannelData(c));
+      for (let i = 0; i < buckets; i++) { let m = 0; const a0 = i * step, a1 = Math.min(n, a0 + step); for (const d of chs) for (let k = a0; k < a1; k += 8) { const v = d[k] < 0 ? -d[k] : d[k]; if (v > m) m = v; } out[i] = m; }
+      let mx = 0; for (let i = 0; i < buckets; i++) if (out[i] > mx) mx = out[i];
+      if (mx > 0) for (let i = 0; i < buckets; i++) out[i] /= mx;
+      this.peaks = out;
+    } catch { this.peaks = null; }
+    this.onChange();
+  }
+
   async loadFile(file) {
     this.init();
     await this.ctx.resume();
@@ -89,6 +121,7 @@ export class AudioEngine {
     this.source = 'file';
     this.fileName = file.name;
     this.playing = false;
+    this.startAt = 0;
     this.fileGain.gain.value = 1;
     this.synthGain.gain.value = 0;
     await new Promise((res, rej) => {
@@ -98,6 +131,7 @@ export class AudioEngine {
       this.el.addEventListener('loadedmetadata', ok); this.el.addEventListener('error', bad);
     });
     this.onChange();
+    this.computePeaks(file);
   }
 
   async play(fromStart = false) {
