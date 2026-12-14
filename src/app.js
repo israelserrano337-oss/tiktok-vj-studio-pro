@@ -5,6 +5,7 @@ import { AudioEngine } from './audio.js';
 import { SceneKit, buildEq, buildMesh } from './scenes.js';
 import { Recorder, supportedFormats } from './export.js';
 import { Shock, METALS, SHOCK_MODES } from './shock.js';
+import { Overlay, PhotoBg, OV_PALETTES, BURST_STYLES } from './overlay.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 const $ = (id) => document.getElementById(id);
@@ -29,6 +30,11 @@ function loadState() {
     s.mesh.audio = num(o.mesh?.audio, 0, 2.5, s.mesh.audio);
     s.shock.mode = Math.round(num(o.shock?.mode, 0, 4, s.shock.mode)); s.shock.metal = Math.round(num(o.shock?.metal, 0, METALS.length - 1, 0));
     s.shock.intensity = num(o.shock?.intensity, 0.4, 2, 1); s.shock.size = num(o.shock?.size, 0.5, 1.6, 1);
+    { const P = s.photo, q = o.photo || {};
+      if (q.source === 'scene') P.source = 'scene';   // la foto no se guarda: siempre se arranca con la escena
+      for (const k of ['scenes', 'on', 'tags', 'bokeh', 'star', 'streaks', 'grid', 'dust', 'zoneOn']) if (typeof q[k] === 'boolean') P[k] = q[k];
+      P.style = Math.round(num(q.style, 0, 3, 0)); P.pal = Math.round(num(q.pal, 0, OV_PALETTES.length - 1, 0)); P.seed = Math.round(num(q.seed, 1, 99999, 7));
+      for (const [k, lo, hi] of [['density', 0.2, 2], ['size', 0.6, 1.6], ['react', 0, 2], ['move', 0, 2], ['warm', 0, 1], ['vig', 0, 1], ['zoneX', -1, 1], ['zoneY', -1, 1], ['zoneR', 0.1, 0.8], ['zoneProt', 0, 1]]) P[k] = num(q[k], lo, hi, P[k]); }
     s.updAuto = typeof o.updAuto === 'boolean' ? o.updAuto : true;
     for (const k of ['shake', 'auto']) if (typeof o.shock?.[k] === 'boolean') s.shock[k] = o.shock[k];
   } catch { /* estado corrupto: se usan los valores por defecto */ }
@@ -75,6 +81,9 @@ scene.add(ambient, hemi, key, pL1, pL2);
 { const pm = new THREE.PMREMGenerator(renderer), env = new RoomEnvironment(); scene.environment = pm.fromScene(env, 0.04).texture; scene.environmentIntensity = 0.2; env.dispose(); pm.dispose(); }
 const kit = new SceneKit(scene);
 const shock = new Shock(scene);
+const ov = new Overlay(), photoBg = new PhotoBg(); ov.setPalette(state.photo.pal);
+const bgObj = new THREE.Color();
+const ovParams = { tags: true, bokeh: true, star: true, streaks: true, grid: true, dust: true, density: 1, size: 1, react: 1, seed: 7, zone: { on: false, x: 0, y: 0, r: 0.3, prot: 0.7 } };
 
 const recorder = new Recorder();
 const audio = new AudioEngine();
@@ -142,10 +151,29 @@ function frame(now) {
   if (flash < 0.01) flash = 0;
 
   // color de fondo + niebla + luces con el flash del bombo
-  const bg = scene.background || (scene.background = new THREE.Color());
+  const bg = bgObj;
   bg.copy(bgCol).lerp(flashCol, flash * 0.8); scene.fog.color.copy(bg);
   const gl = state.fx.glow ? 1 : 0.5;
   ambient.intensity = (0.18 + flash * 0.6) * Math.PI; key.intensity = 0.7 * Math.PI * (0.6 + gl * 0.4); pL1.intensity = 3 * Math.PI * gl * (1 + flash * 0.8); pL2.intensity = 4 * Math.PI * gl * (1 + flash * 0.5);
+
+  // capa de efectos sobre foto/escena: coordinada con el bombo y la energía
+  const ph = state.photo, photoOn = ph.source === 'photo' && !!photoBg.tex;
+  ov.feed(dt, audio);
+  if (!fz && ph.on) {
+    if (audio.kick) ov.onKick(tAbs, audio.bass, { tags: ph.tags, style: ph.style });
+    if (ov.checkDrop(tAbs)) { ov.fireBurst(tAbs, 3, 1.5); flash = Math.max(flash, 0.9); if (state.shock.mode) shock.fire(1.2); }
+  }
+  ov._prune(tAbs);
+  const pulse = ov.pulse(tAbs), mv = ph.move;
+  const U = photoBg.mat.uniforms;
+  U.uZoom.value = 1.07 + mv * (0.012 * Math.sin(tAbs * 0.5) + 0.03 * pulse);
+  U.uRot.value = mv * (0.012 * Math.sin(tAbs * 0.37) + 0.007 * pulse * (ov.kickCount % 2 ? 1 : -1));
+  U.uShift.value.set(mv * 0.006 * Math.sin(tAbs * 0.23), mv * 0.006 * Math.cos(tAbs * 0.31));
+  U.uWarm.value = ph.warm; U.uVig.value = ph.vig; U.uFlash.value = flash; U.uLeak.value = 0.25 + 0.75 * pulse;
+  ovParams.tags = ph.tags; ovParams.bokeh = ph.bokeh; ovParams.star = ph.star; ovParams.streaks = ph.streaks; ovParams.grid = ph.grid; ovParams.dust = ph.dust;
+  ovParams.density = ph.density; ovParams.size = ph.size; ovParams.react = ph.react; ovParams.seed = ph.seed;
+  ovParams.zone.on = ph.zoneOn; ovParams.zone.x = ph.zoneX; ovParams.zone.y = ph.zoneY; ovParams.zone.r = ph.zoneR; ovParams.zone.prot = ph.zoneProt;
+  if (ph.on) ov.evaluate(tAbs, ovParams);
 
   // onda de choque: dispara con el bombo (o sola) y sacude la cámara
   const sk = state.shock;
@@ -162,7 +190,12 @@ function frame(now) {
   ctxMesh.t = tAbs; ctxMesh.tm = meshT; ctxMesh.dt = dt; ctxMesh.bass = audio.bass; ctxMesh.speed = state.mesh.speed; ctxMesh.react = audio.bass * state.mesh.audio;
   meshBuilt.update(ctxMesh);
 
-  renderer.render(scene, camera);
+  if (photoOn) {
+    renderer.autoClear = true; renderer.render(photoBg.scene, photoBg.cam); renderer.autoClear = false;
+    if (ph.scenes) { renderer.clearDepth(); scene.background = null; renderer.render(scene, camera); }
+  } else { renderer.autoClear = true; scene.background = bg; renderer.render(scene, camera); }
+  if (ph.on) { renderer.autoClear = false; renderer.clearDepth(); renderer.render(ov.scene, ov.cam); }
+  renderer.autoClear = true;
   if (recorder.active) recorder.requestFrame();
 
   fpsFrames++; if (recorder.active) recFrames++;
@@ -189,6 +222,7 @@ function selectTab(name) {
   activeTab = name;
   document.querySelectorAll('#tabs button').forEach((b) => { const on = b.dataset.tab === name; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
   document.querySelectorAll('.panel').forEach((p) => { p.hidden = p.id !== `panel-${name}`; });
+  if (typeof paintPhoto === 'function' && typeof photoBg !== 'undefined') paintPhoto();
 }
 $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) selectTab(b.dataset.tab); });
 
@@ -284,6 +318,41 @@ $('btn-upd-get').addEventListener('click', () => window.studio.openRelease());
 $('upd-auto').checked = state.updAuto; $('upd-auto').addEventListener('change', (e) => { state.updAuto = e.target.checked; persist(); });
 window.studio.info().then((i) => { $('upd-status').textContent = `Versión instalada: ${i.version}`; });
 if (state.updAuto && (!new URLSearchParams(location.search).has('test'))) setTimeout(() => checkUpdate(true), 2500);
+
+/* ---------------- pestaña Foto + efectos ---------------- */
+const phLayers = [['tags', 'Etiquetas'], ['bokeh', 'Bokeh y aros'], ['star', 'Estrella'], ['streaks', 'Rayas de luz'], ['grid', 'Cuadrícula'], ['dust', 'Polvo']];
+for (const [k, label] of phLayers) { const l = mkc('label', 'chk'); const sp = mkc('span', '', label); const inp = document.createElement('input'); inp.type = 'checkbox'; inp.dataset.layer = k; l.append(sp, inp); $('ph-layers').append(l); }
+BURST_STYLES.forEach((n, i) => { const bt = mkc('button', 'btn sm', n); bt.type = 'button'; bt.dataset.v = i; $('ph-style').append(bt); });
+OV_PALETTES.forEach((p, i) => { const bt = mkc('button'); bt.type = 'button'; bt.dataset.i = i; const g = mkc('span', 'gradbar'); g.style.background = `linear-gradient(90deg,${p.c.join(',')})`; bt.append(mkc('span', '', `${i + 1}. ${p.name}`), g); $('ph-pal').append(bt); });
+function paintPhoto() {
+  const P = state.photo, has = !!photoBg.tex;
+  $('ph-src-photo').disabled = !has; $('btn-photo-clear').disabled = !has;
+  document.querySelectorAll('#ph-source button').forEach((b) => b.classList.toggle('on', b.dataset.v === P.source));
+  document.querySelectorAll('#ph-style button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === P.style));
+  document.querySelectorAll('#ph-pal button').forEach((b) => b.classList.toggle('on', Number(b.dataset.i) === P.pal));
+  document.querySelectorAll('#ph-layers input').forEach((i) => { i.checked = P[i.dataset.layer]; });
+  $('ph-on').checked = P.on; $('ph-scenes').checked = P.scenes; $('ph-zone').checked = P.zoneOn;
+  $('ph-status').textContent = has ? `Foto cargada: ${photoBg.info.name} (${photoBg.info.w}×${photoBg.info.h}).` : 'Carga una foto (JPG, PNG o WebP). Se reduce a 1280 px y no se guarda en ningún sitio. El vídeo como fondo llega más adelante.';
+  const z = $('zone-mark'), show = activeTab === 'photo' && P.zoneOn;
+  z.hidden = !show;
+  if (show) { const v = $('view'), W = v.clientWidth, Hh = v.clientHeight, r = P.zoneR * W; z.style.setProperty('width', `${2 * r}px`); z.style.setProperty('height', `${2 * r}px`); z.style.setProperty('left', `${W / 2 + P.zoneX * W / 2 - r}px`); z.style.setProperty('top', `${Hh / 2 - P.zoneY * Hh / 2 - r}px`); }
+}
+$('btn-photo-load').addEventListener('click', () => $('photo-file').click());
+$('photo-file').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  if (f.size > 40 * 1024 * 1024) { toast('Foto demasiado grande', 'Máximo 40 MB', true); return; }
+  try { await photoBg.load(f, EXPORT.width / EXPORT.height); state.photo.source = 'photo'; state.photo.on = true; paintPhoto(); persist(); toast('Foto cargada', f.name); }
+  catch { toast('No se pudo abrir la foto', 'Usa JPG, PNG o WebP', true); }
+});
+$('btn-photo-clear').addEventListener('click', () => { photoBg.clear(); state.photo.source = 'scene'; paintPhoto(); persist(); });
+$('ph-source').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (!b || b.disabled) return; state.photo.source = b.dataset.v; paintPhoto(); persist(); });
+$('ph-style').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (!b) return; state.photo.style = Number(b.dataset.v); paintPhoto(); persist(); if (state.photo.on) ov.fireBurst(tAbs, state.photo.style || 1, 1); });
+$('ph-pal').addEventListener('click', (e) => { const b = e.target.closest('button[data-i]'); if (!b) return; state.photo.pal = Number(b.dataset.i); ov.setPalette(state.photo.pal); paintPhoto(); persist(); toast('Paleta de efectos', OV_PALETTES[state.photo.pal].name); });
+$('ph-layers').addEventListener('change', (e) => { const i = e.target.closest('input[data-layer]'); if (!i) return; state.photo[i.dataset.layer] = i.checked; persist(); });
+for (const [id, key] of [['ph-on', 'on'], ['ph-scenes', 'scenes'], ['ph-zone', 'zoneOn']]) $(id).addEventListener('change', (e) => { state.photo[key] = e.target.checked; paintPhoto(); persist(); });
+document.querySelectorAll('input[data-bind^="photo.zone"]').forEach((i) => i.addEventListener('input', paintPhoto));
+$('btn-ph-burst').addEventListener('click', () => { const st = state.photo.style || [1, 2, 3][ov.kickCount++ % 3]; ov.fireBurst(tAbs, st, 1.2); ov.hops.push({ t: tAbs, id: ++ov.kickCount }); ov.kicks.push(tAbs); });
+$('btn-ph-seed').addEventListener('click', () => { state.photo.seed = 1 + Math.floor(Math.random() * 99998); persist(); ov.fireBurst(tAbs, state.photo.style || 1, 1.2); });
 
 // perfiles
 function paintProfile() {
@@ -459,11 +528,11 @@ function fit() {
 new ResizeObserver(fit).observe(stage);
 
 /* ---------------- arranque ---------------- */
-selectTab('presets'); paintShock(); paintStart(); paintProfile(); applyColors(); applyScale(); swapEq(); swapMesh(); paintAudio(); paintRec(); fit();
+selectTab('presets'); paintPhoto(); paintShock(); paintStart(); paintProfile(); applyColors(); applyScale(); swapEq(); swapMesh(); paintAudio(); paintRec(); fit();
 requestAnimationFrame(frame);
 toast('TikTok VJ Studio Pro', 'Motor 3D listo.');
 
 if (new URLSearchParams(location.search).has('test')) {
-  window.__vj = { checkUpdate, THREE, shock, METALS, state, audio, kit, renderer, scene, camera, stats, recorder, swapEq, swapMesh, applyColors, applyScale, selectTab,
+  window.__vj = { setT: (t) => { tAbs = t; }, ov, photoBg, ovParams, checkUpdate, THREE, shock, METALS, state, audio, kit, renderer, scene, camera, stats, recorder, swapEq, swapMesh, applyColors, applyScale, selectTab,
     get eq() { return eqBuilt; }, get mesh() { return meshBuilt; }, startExport, stopExport };
 }

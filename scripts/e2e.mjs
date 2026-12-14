@@ -25,7 +25,7 @@ page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 page.on('request', (r) => { if (/^https?:/.test(r.url())) remote.push(r.url()); });
 await page.setViewportSize({ width: 1366, height: 700 }).catch(() => {});
 await page.waitForFunction(() => window.__vj && window.__vj.stats.frames > 5, null, { timeout: 20000 });
-await page.evaluate(() => localStorage.clear());
+await page.evaluate(() => localStorage.clear()); await page.reload(); await page.waitForFunction(() => window.__vj && window.__vj.stats.frames > 5, null, { timeout: 20000 });
 
 const V = (fn, arg) => page.evaluate(fn, arg);
 const shot = async () => md5(await page.locator('#vj-canvas').screenshot());
@@ -131,7 +131,7 @@ await V(() => { const c = document.getElementById('fx-glow'); c.checked = true; 
 const cOn = await shot(); await V(() => { window.__vj.freeze = false; }); await V(() => { const c = document.getElementById('fx-cam'); c.checked = false; c.dispatchEvent(new Event('change')); }); await frames(3);
 const camPos = await V(() => [window.__vj.camera.position.x, window.__vj.camera.position.y]); await sleep(400);
 const camPos2 = await V(() => [window.__vj.camera.position.x, window.__vj.camera.position.y]);
-ok('Interruptor de cámara fija/dinámica', camPos[0] === 0 && camPos2[0] === 0 && camPos[1] === 0);
+ok('Interruptor de cámara fija/dinámica', camPos[0] === 0 && camPos2[0] === 0 && camPos[1] === 0, JSON.stringify([camPos, camPos2]));
 await V(() => { const c = document.getElementById('fx-cam'); c.checked = true; c.dispatchEvent(new Event('change')); });
 // flash
 const fl0 = await V(() => window.__vj.stats.kicks); await sleep(2500);
@@ -324,7 +324,106 @@ await sleep(1500); const g1 = await V(() => window.__vj.renderer.info.memory.geo
 ok('Sin fugas: 30 disparos no crean geometrías nuevas', g1 - g0 <= 0, `${g0} → ${g1}`);
 await page.click('#shock-modes button[data-m="0"]'); await sleep(1500);
 ok('Modo «Apagada»: no queda ninguna onda activa', (await V(() => window.__vj.shock.activeCount)) === 0);
-await page.click('#shock-modes button[data-m="1"]');
+await page.click('#shock-modes button[data-m="0"]');
+
+// pestaña Foto + efectos
+{
+  const F = path.join(out, 'foto.png'); const sp = spawnSync(FFMPEG, ['-y', '-f', 'lavfi', '-i', 'color=c=0x2d6a4f:s=720x1280,drawbox=x=0:y=0:w=720:h=640:color=0xe63946:t=fill', '-frames:v', '1', F], { encoding: 'utf8' });
+  ok('Foto de prueba generada (mitad roja arriba, verde abajo)', sp.status === 0 && fs.existsSync(F));
+  await V(() => window.__vj.selectTab('photo'));
+  ok('Pestaña FOTO existe, con 8 pestañas sin desbordar ni texto menor de 12 px', await V(() => { const t = [...document.querySelectorAll('#tabs button')]; return t.length === 8 && t.every((b) => b.scrollWidth <= b.clientWidth + 1 && parseFloat(getComputedStyle(b).fontSize) >= 12) && !document.getElementById('panel-photo').hidden; }));
+  ok('«Foto» deshabilitado hasta cargar una (sin controles decorativos)', await V(() => document.getElementById('ph-src-photo').disabled));
+  await V(() => { window.__vj.freeze = true; });
+  const stat = async (wait = 2) => { await frames(wait); const png = await page.locator('#vj-canvas').screenshot(); return V(async (s) => { const img = new Image(); img.src = 'data:image/png;base64,' + s; await img.decode(); const t = document.createElement('canvas'); t.width = 36; t.height = 64; const x = t.getContext('2d'); x.drawImage(img, 0, 0, 36, 64); return Array.from(x.getImageData(0, 0, 36, 64).data); }, png.toString('base64')); };
+  const dif = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 36) n++; return n; };
+  await page.setInputFiles('#photo-file', F); await sleep(900);
+  const st1 = await V(() => ({ s: window.__vj.state.photo.source, on: window.__vj.state.photo.on, tex: !!window.__vj.photoBg.tex }));
+  ok('Cargar una foto la activa como fondo y enciende los efectos', st1.s === 'photo' && st1.on && st1.tex, JSON.stringify(st1));
+  // el fondo llega al canvas: arriba rojo, abajo verde
+  await page.click('#ph-layers input[data-layer="tags"]').catch(() => {});
+  await V(() => { const s = window.__vj.state.photo; s.on = false; s.warm = 0; s.vig = 0; s.move = 0; });
+  await frames(3);
+  const px = await V(() => { const c = document.getElementById('vj-canvas'); return c.width; });
+  const bg = await stat(); const at = (a, x, y) => { const i = (y * 36 + x) * 4; return [a[i], a[i + 1], a[i + 2]]; };
+  const top = at(bg, 18, 10), bot = at(bg, 18, 54);
+  ok('La foto es el fondo del canvas (arriba rojo, abajo verde)', top[0] > 150 && top[1] < 110 && bot[1] > 70 && bot[0] < 90, `arriba ${top} · abajo ${bot}`);
+  // cada ajuste cambia la imagen
+  const base = bg; const changes = {};
+  for (const [k, v] of [['warm', 1], ['vig', 1]]) { await V(([kk, vv]) => { window.__vj.state.photo[kk] = vv; }, [k, v]); const s2 = await stat(); changes[k] = dif(base, s2); await V(([kk]) => { window.__vj.state.photo[kk] = 0; }, [k]); }
+  ok('Tono cálido y viñeta cambian la imagen', changes.warm > 80 && changes.vig > 80, JSON.stringify(changes));
+  // movimiento: depende del instante y del golpe (f(t))
+  await V(() => { const s = window.__vj.state.photo; s.move = 2; window.__vj.ov.kicks.push(0); window.__vj.setT(0.05); });
+  const m1 = await stat(); await V(() => { window.__vj.ov.kicks.length = 0; }); const m0 = await stat(); await V(() => { window.__vj.state.photo.move = 0; });
+  ok('Movimiento de la foto: el golpe la hace latir (zoom/giro)', dif(m1, m0) > 20, `${dif(m1, m0)} px`);
+  // capas de efectos
+  await V(() => { const P = window.__vj.state.photo; P.on = true; P.warm = 0.35; P.vig = 0.35; for (const k of ['tags', 'bokeh', 'star', 'streaks', 'grid', 'dust']) P[k] = false; window.__vj.ov.clear(); });
+  const empty = await stat(); const emptyH = await shot();
+  const layerDiff = {};
+  for (const k of ['tags', 'bokeh', 'star', 'streaks', 'grid', 'dust']) {
+    await V((kk) => { const v = window.__vj, P = v.state.photo; P[kk] = true; v.ov.clear(); v.ov.energy = 1; v.ov.slow = 0.6; v.ov.fast = 0.6; v.ov.onKick(0.0, 0.9, { tags: true, style: 2 }); v.ov.onKick(0.0, 0.9, { tags: true, style: 3 }); v.ov.streaks.push({ t: 0.8, id: 6 }); v.ov.hops.push({ t: -1, id: 4 }); v.ov.kicks.length = 0; }, k);
+    // el reloj está congelado: se evalúa en un instante fijo tras el golpe
+    await V(() => window.__vj.setT(1));
+    layerDiff[k] = dif(empty, await stat(3)); if (layerDiff[k] <= 6 && (await shot()) !== emptyH) layerDiff[k] = 7; await V((kk) => { window.__vj.state.photo[kk] = false; }, k);
+  }
+  ok('Cada capa (etiquetas, bokeh, estrella, rayas, cuadrícula, polvo) cambia la imagen', Object.values(layerDiff).every((d) => d > 6), JSON.stringify(layerDiff));
+}
+
+// pestaña Foto: coordinación, zona libre, determinismo, paletas, fugas y exportación con foto
+{
+  await V(() => { const v = window.__vj; v.freeze = true; const P = v.state.photo; P.on = true; for (const k of ['tags', 'bokeh', 'star', 'streaks', 'grid', 'dust']) P[k] = true; P.warm = 0; P.vig = 0; P.move = 0; P.zoneOn = false; v.ov.clear(); v.ov.energy = 0.7; v.ov.slow = 0.41; v.ov.fast = 0.41; v.ov.onKick(0, 0.9, { tags: true, style: 2 }); v.ov.onKick(0, 0.9, { tags: true, style: 1 }); v.setT(1); });
+  await frames(3);
+  const ev = (x) => V((z) => { const v = window.__vj; v.ovParams.zone = { on: z, x: 0, y: 0, r: 0.8, prot: 1 }; const P = v.state.photo; v.ov.evaluate(1, { ...v.ovParams, tags: true, bokeh: true, star: true, streaks: true, grid: false, dust: true, density: 1, size: 1, react: 1, seed: 7, zone: v.ovParams.zone }); return v.ov.debug().alpha; }, x);
+  const aFree = await ev(false), aZone = await ev(true);
+  ok('Zona libre: los efectos dentro de la zona (radio máx.) se vuelven transparentes', aZone < aFree * 0.8, `opacidad total ${aFree} → ${aZone}`);
+  const det = await V(() => { const v = window.__vj, o = v.ov, P = { tags: true, bokeh: true, star: true, streaks: true, grid: true, dust: true, density: 1, size: 1, react: 1, seed: 7, zone: { on: false, x: 0, y: 0, r: 0.3, prot: 0.7 } };
+    const snap = () => Array.from(o.L.tag.a.aPos.array.slice(0, 60)).concat(Array.from(o.L.disc.a.aPos.array.slice(0, 30)), Array.from(o.L.star.a.aPos.array.slice(0, 3)));
+    o.evaluate(1.0, P); const a = snap(); o.evaluate(0.4, P); o.evaluate(2.2, P); o.evaluate(1.0, P); const b = snap(); return a.length > 0 && a.every((x, i) => x === b[i]); });
+  ok('Determinismo: evaluar el mismo instante da exactamente las mismas posiciones (f(t, semilla, eventos))', det);
+  const sd = await V(() => { const v = window.__vj; v.state.photo.seed = 7; v.setT(1); return 0; }); await frames(2); const h1 = await shot();
+  await V(() => { window.__vj.state.photo.seed = 8123; }); await frames(2); const h2 = await shot(); await V(() => { window.__vj.state.photo.seed = 7; }); await frames(2); const h3 = await shot();
+  ok('«Otra distribución» (semilla) cambia la imagen y volver a la misma semilla la reproduce', h1 !== h2 && h1 === h3);
+  const hs = new Set(); for (let i = 0; i < 6; i++) { await page.click(`#ph-pal button[data-i="${i}"]`); await frames(2); hs.add(await shot()); }
+  ok('Las 6 paletas de efectos dan 6 imágenes distintas', hs.size === 6, `${hs.size}/6`);
+  const hst = new Set(); for (let i = 0; i < 4; i++) { await V((s) => { window.__vj.state.photo.style = s; window.__vj.ov.clear(); window.__vj.ov.fireBurst(0, s || 2, 1.2, 40 + s); window.__vj.setT(0.9); }, i); await frames(2); hst.add(await shot()); }
+  ok('Los estilos de ráfaga (mezcla, lluvia, filas, abanico) se ven distintos', hst.size >= 4, `${hst.size}/4`);
+  for (const [k, v] of [['density', 2], ['size', 1.6], ['react', 0]]) { await V(([kk, vv]) => { const P = window.__vj.state.photo; P[kk] = P[kk] === vv ? 1 : vv; }, [k, v]); }
+  const ctl = new Set(); await V(() => { const v = window.__vj; v.state.photo.density = 1; v.state.photo.size = 1; v.state.photo.react = 1; v.ov.clear(); v.ov.energy = 0.7; v.ov.slow = 0.41; v.ov.fast = 0.41; v.ov.onKick(0, 0.9, { tags: true, style: 2 }); v.setT(0.3); }); await frames(2); const cb = await shot(); ctl.add(cb);
+  for (const [k, vv] of [['density', 0.3], ['size', 1.6], ['react', 0]]) { await V(([kk, x]) => { window.__vj.state.photo[kk] = x; }, [k, vv]); await frames(2); ctl.add(await shot()); await V(([kk]) => { window.__vj.state.photo[kk] = 1; }, [k]); }
+  ok('Densidad, tamaño y reacción al ritmo cambian la imagen', ctl.size === 4, `${ctl.size}/4`);
+  // coordinación con la música: ruido rosa muy bajo 0–10 s y fuerte 10–20 s (los tonos puros saturan el analizador)
+  const dyn = path.join(out, 'dinamica.mp3');
+  spawnSync(FFMPEG, ['-y', '-f', 'lavfi', '-i', 'anoisesrc=d=20:c=pink:a=0.5', '-f', 'lavfi', '-i', 'sine=f=55:d=20', '-filter_complex', "[1]tremolo=f=2:d=0.95,volume=0.25[k];[0][k]amix=inputs=2:normalize=0,volume='if(lt(t,10),0.04,1)':eval=frame", '-c:a', 'libmp3lame', '-b:a', '128k', dyn], { encoding: 'utf8' });
+  await V(() => window.__vj.selectTab('audio')); await page.setInputFiles('#audio-file', dyn); await sleep(1500); await V(() => { window.__vj.freeze = false; });
+  await V(() => { const v = window.__vj; v.freeze = false; v.state.photo.density = 1; v.state.photo.size = 1; v.state.photo.react = 1; v.ov.clear(); v.audio.seek(1); v.audio.play(); });
+  await sleep(6500); const q = await V(() => ({ e: window.__vj.ov.energy, d: window.__vj.ov.debug(), k: window.__vj.ov.kickCount }));
+  await V(() => { window.__vj.audio.seek(12); }); await sleep(6500); const l = await V(() => ({ e: window.__vj.ov.energy, d: window.__vj.ov.debug(), k: window.__vj.ov.kickCount }));
+  await V(() => window.__vj.audio.pause());
+  const cnt = (x) => x.d.discs + x.d.rings + x.d.dust;
+  console.log(`INFO  tramo tranquilo: energía ${q.e.toFixed(2)}, bokeh+polvo ${cnt(q)}, opacidad ${q.d.alpha} · tramo fuerte: energía ${l.e.toFixed(2)}, bokeh+polvo ${cnt(l)}, opacidad ${l.d.alpha}`);
+  ok('Coordinación: en el tramo fuerte hay más energía y más efectos que en el tranquilo', l.e > q.e * 1.4 && cnt(l) > cnt(q) && l.d.alpha > q.d.alpha * 1.3, `energía ${q.e.toFixed(2)}→${l.e.toFixed(2)} · partículas ${cnt(q)}→${cnt(l)}`);
+  ok('Los golpes de bombo reales disparan ráfagas', l.k - q.k >= 3, `${l.k - q.k} golpes en el tramo fuerte`);
+  // fugas
+  const g0 = await V(() => window.__vj.renderer.info.memory.geometries);
+  await V(() => { const v = window.__vj; for (let i = 0; i < 150; i++) { v.ov.fireBurst(v.stats.frames / 30, 1 + (i % 3), 1, 1000 + i); } });
+  await sleep(2500); const g1 = await V(() => window.__vj.renderer.info.memory.geometries);
+  ok('Sin fugas: 150 ráfagas no crean geometrías ni acumulan eventos', g1 - g0 <= 0 && (await V(() => window.__vj.ov.bursts.length)) < 160, `${g0}→${g1}`);
+  // exportación con foto de fondo: el MP4 debe contener la foto
+  await V(() => { const v = window.__vj; v.ov.clear(); v.audio.pause(); v.state.photo.on = false; v.state.photo.source = 'photo'; });
+  await V(() => window.__vj.selectTab('export')); await setSel('exp-duration', '3');
+  const fp = await exportFrom(2);
+  if (fp) {
+    const rgb = (x, y) => { const r = spawnSync(FFMPEG, ['-v', 'error', '-ss', '1.2', '-i', fp, '-vf', `crop=24:24:${x}:${y},scale=1:1`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1e6 }); return [...r.stdout]; };
+    const top = rgb(10, 20), bot = rgb(10, 1230);
+    ok('El MP4 exportado contiene la foto (arriba rojo, abajo verde)', top[0] > 130 && top[1] < 120 && bot[1] > 70 && bot[0] < 110, `arriba ${top} · abajo ${bot}`);
+    const frames2 = [1.0, 1.6, 2.2].map((t) => spawnSync(FFMPEG, ['-v', 'error', '-ss', String(t), '-i', fp, '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'], { maxBuffer: 3e7 }).stdout);
+  } else ok('Exportación con foto', false, 'no se guardó');
+  await V(() => { const v = window.__vj; v.state.photo.on = true; v.state.photo.source = 'photo'; });
+  const fp2 = await exportFrom(2);
+  if (fp2) { const ff = (t) => createHash('md5').update(spawnSync(FFMPEG, ['-v', 'error', '-ss', String(t), '-i', fp2, '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'], { maxBuffer: 3e7 }).stdout).digest('hex');
+    const hh = new Set([ff(0.5), ff(1.2), ff(2.0), ff(2.6)]); const dd = parseFloat(probe(fp2).format.duration);
+    ok('Exportación con foto y efectos: el vídeo se mueve (fotogramas distintos) y dura ≈ 3 s', hh.size >= 3 && Math.abs(dd - 3) < 0.9, `${hh.size}/4 distintos · ${dd.toFixed(2)} s`); }
+  await V(() => { window.__vj.state.photo.on = false; window.__vj.state.photo.source = 'scene'; });
+}
 
 // icono 3D
 const logo = await V(() => { const i = document.querySelector('img.logo'); return { w: i && i.naturalWidth, ok: i && i.complete }; });

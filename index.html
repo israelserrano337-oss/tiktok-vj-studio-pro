@@ -32,6 +32,7 @@
       <button role="tab" data-tab="eq" type="button"><i>≋</i>EQ 3D</button>
       <button role="tab" data-tab="mesh" type="button"><i>◈</i>MALLAS</button>
       <button role="tab" data-tab="palettes" type="button"><i>◐</i>PALETAS</button>
+      <button role="tab" data-tab="photo" type="button"><i>▣</i>FOTO</button>
       <button role="tab" data-tab="fx" type="button"><i>✧</i>EFECTOS</button>
       <button role="tab" data-tab="export" type="button"><i>⇩</i>EXPORT</button>
     </nav>
@@ -128,6 +129,51 @@
         </div>
       </section>
 
+      <section id="panel-photo" class="panel" hidden>
+        <div class="card">
+          <h2>Fondo</h2>
+          <div class="chips" id="ph-source" role="group" aria-label="Fondo">
+            <button class="btn sm on" data-v="scene" type="button">Escena 3D</button>
+            <button class="btn sm" data-v="photo" type="button" id="ph-src-photo" disabled>Foto</button>
+          </div>
+          <input type="file" id="photo-file" accept="image/png,image/jpeg,image/webp" class="vh" tabindex="-1" aria-hidden="true">
+          <div class="row2">
+            <button class="btn grow" id="btn-photo-load" type="button">Cargar foto…</button>
+            <button class="btn" id="btn-photo-clear" type="button" disabled>Quitar</button>
+          </div>
+          <p class="hint" id="ph-status">Carga una foto (JPG, PNG o WebP). Se reduce a 1280 px y no se guarda en ningún sitio. El vídeo como fondo llega más adelante.</p>
+          <label class="chk"><span>Mostrar también el EQ y la malla 3D encima</span><input type="checkbox" id="ph-scenes"></label>
+          <label class="ctl"><span>Movimiento de la foto (zoom y giro con el ritmo)</span><output data-out="photo.move"></output><input type="range" data-bind="photo.move" min="0" max="2" step="0.1"></label>
+          <label class="ctl"><span>Tono cálido</span><output data-out="photo.warm"></output><input type="range" data-bind="photo.warm" min="0" max="1" step="0.05"></label>
+          <label class="ctl"><span>Viñeta</span><output data-out="photo.vig"></output><input type="range" data-bind="photo.vig" min="0" max="1" step="0.05"></label>
+        </div>
+        <div class="card">
+          <h2>Efectos sobre la música</h2>
+          <label class="chk"><span>Efectos activos</span><input type="checkbox" id="ph-on"></label>
+          <div class="grid2" id="ph-layers"></div>
+          <h3>Estilo de ráfaga</h3>
+          <div class="chips" id="ph-style" role="group" aria-label="Estilo de ráfaga"></div>
+          <h3>Paleta de colores</h3>
+          <div id="ph-pal" class="pal"></div>
+          <label class="ctl"><span>Densidad (sigue la energía de la canción)</span><output data-out="photo.density"></output><input type="range" data-bind="photo.density" min="0.2" max="2" step="0.1"></label>
+          <label class="ctl"><span>Tamaño</span><output data-out="photo.size"></output><input type="range" data-bind="photo.size" min="0.6" max="1.6" step="0.1"></label>
+          <label class="ctl"><span>Reacción al ritmo</span><output data-out="photo.react"></output><input type="range" data-bind="photo.react" min="0" max="2" step="0.1"></label>
+          <div class="row2">
+            <button class="btn grow" id="btn-ph-burst" type="button">Disparar ráfaga</button>
+            <button class="btn grow" id="btn-ph-seed" type="button">Otra distribución</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Zona libre (manual)</h2>
+          <p class="hint">Marca la zona de la foto que quieres despejar (por ejemplo la cara): los efectos se vuelven transparentes allí. No hay detección automática de caras.</p>
+          <label class="chk"><span>Proteger una zona</span><input type="checkbox" id="ph-zone"></label>
+          <label class="ctl"><span>Posición horizontal</span><output data-out="photo.zoneX"></output><input type="range" data-bind="photo.zoneX" min="-1" max="1" step="0.05"></label>
+          <label class="ctl"><span>Posición vertical</span><output data-out="photo.zoneY"></output><input type="range" data-bind="photo.zoneY" min="-1" max="1" step="0.05"></label>
+          <label class="ctl"><span>Radio</span><output data-out="photo.zoneR"></output><input type="range" data-bind="photo.zoneR" min="0.1" max="0.8" step="0.02"></label>
+          <label class="ctl"><span>Transparencia dentro de la zona</span><output data-out="photo.zoneProt"></output><input type="range" data-bind="photo.zoneProt" min="0" max="1" step="0.05"></label>
+        </div>
+      </section>
+
       <section id="panel-fx" class="panel" hidden>
         <div class="card">
           <h2>Efectos e iluminación</h2>
@@ -214,6 +260,7 @@
   <main class="stage" id="stage">
     <div class="view" id="view">
       <canvas id="vj-canvas" width="720" height="1280"></canvas>
+      <div id="zone-mark" hidden></div>
       <div class="hud">
         <div class="hud-top"><span class="pill"><i class="live"></i>LIVE VJ 3D</span><span class="pill mono" id="hud-res">720 × 1280 (9:16)</span></div>
         <div class="hud-bot"><div><div class="hn" id="hud-eq"></div><div class="hm" id="hud-mesh"></div></div></div>

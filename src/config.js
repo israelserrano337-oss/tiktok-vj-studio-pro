@@ -56,6 +56,9 @@ export function defaultState() {
     eq: { sens: 1.5, scale: 1, speed: 1, thick: 1.2 },
     mesh: { speed: 1, density: 20, audio: 1.2 },
     updAuto: true,
+    photo: { source: 'scene', scenes: false, on: false, tags: true, bokeh: true, star: true, streaks: true, grid: true, dust: true,
+      style: 0, pal: 0, density: 1, size: 1, react: 1, move: 1, warm: 0.35, vig: 0.35, seed: 7,
+      zoneOn: false, zoneX: 0, zoneY: 0.55, zoneR: 0.32, zoneProt: 0.75 },
     shock: { mode: 0, metal: 0, intensity: 1, size: 1, shake: true, auto: false }
   };
 }
