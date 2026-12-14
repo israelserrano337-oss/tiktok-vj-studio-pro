@@ -129,7 +129,7 @@ export class Overlay {
     this.energy = clamp(this.slow * 1.7, 0, 1);
     return false;
   }
-  checkDrop(t) { if (this.fast > this.slow * 1.7 + 0.08 && this.fast > 0.4 && t - this.lastDrop > 4) { this.lastDrop = t; this.drops++; return true; } return false; }
+  checkDrop(t) { if (this.fast > this.slow * 1.7 + 0.08 && this.fast > 0.28 && t - this.lastDrop > 4) { this.lastDrop = t; this.drops++; return true; } return false; }
   onKick(t, strength, p) {
     this.kicks.push(t); this.kickCount++; const k = this.kickCount;
     const style = p.style === 0 ? [1, 2, 3, 1, 2][k % 5] : p.style;

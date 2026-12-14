@@ -335,7 +335,7 @@ function paintPhoto() {
   $('ph-status').textContent = has ? `Foto cargada: ${photoBg.info.name} (${photoBg.info.w}×${photoBg.info.h}).` : 'Carga una foto (JPG, PNG o WebP). Se reduce a 1280 px y no se guarda en ningún sitio. El vídeo como fondo llega más adelante.';
   const z = $('zone-mark'), show = activeTab === 'photo' && P.zoneOn;
   z.hidden = !show;
-  if (show) { const v = $('view'), W = v.clientWidth, Hh = v.clientHeight, r = P.zoneR * W; z.style.setProperty('width', `${2 * r}px`); z.style.setProperty('height', `${2 * r}px`); z.style.setProperty('left', `${W / 2 + P.zoneX * W / 2 - r}px`); z.style.setProperty('top', `${Hh / 2 - P.zoneY * Hh / 2 - r}px`); }
+  if (show) { const v = $('view'), W = v.clientWidth, Hh = v.clientHeight, r = P.zoneR * W / 2; z.style.setProperty('width', `${2 * r}px`); z.style.setProperty('height', `${2 * r}px`); z.style.setProperty('left', `${W / 2 + P.zoneX * W / 2 - r}px`); z.style.setProperty('top', `${Hh / 2 - P.zoneY * Hh / 2 - r}px`); }
 }
 $('btn-photo-load').addEventListener('click', () => $('photo-file').click());
 $('photo-file').addEventListener('change', async (e) => {

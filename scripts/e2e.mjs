@@ -373,8 +373,15 @@ await page.click('#shock-modes button[data-m="0"]');
   await V(() => { const v = window.__vj; v.freeze = true; const P = v.state.photo; P.on = true; for (const k of ['tags', 'bokeh', 'star', 'streaks', 'grid', 'dust']) P[k] = true; P.warm = 0; P.vig = 0; P.move = 0; P.zoneOn = false; v.ov.clear(); v.ov.energy = 0.7; v.ov.slow = 0.41; v.ov.fast = 0.41; v.ov.onKick(0, 0.9, { tags: true, style: 2 }); v.ov.onKick(0, 0.9, { tags: true, style: 1 }); v.setT(1); });
   await frames(3);
   const ev = (x) => V((z) => { const v = window.__vj; v.ovParams.zone = { on: z, x: 0, y: 0, r: 0.8, prot: 1 }; const P = v.state.photo; v.ov.evaluate(1, { ...v.ovParams, tags: true, bokeh: true, star: true, streaks: true, grid: false, dust: true, density: 1, size: 1, react: 1, seed: 7, zone: v.ovParams.zone }); return v.ov.debug().alpha; }, x);
-  const aFree = await ev(false), aZone = await ev(true);
-  ok('Zona libre: los efectos dentro de la zona (radio máx.) se vuelven transparentes', aZone < aFree * 0.8, `opacidad total ${aFree} → ${aZone}`);
+  // la zona dibujada en pantalla (#zone-mark) y la zona que realmente protege deben ser la misma
+  await page.click('#ph-zone'); await set('photo.zoneR', 0.4); await set('photo.zoneX', 0.2); await set('photo.zoneY', 0.3); await set('photo.zoneProt', 1); await frames(2);
+  const zr = await V(() => { const m = document.getElementById('zone-mark').getBoundingClientRect(), v = document.getElementById('view').getBoundingClientRect(); const o = window.__vj.ov, P = window.__vj.state.photo;
+    const cx = ((m.left + m.width / 2 - v.left) / v.width - 0.5) * 9, cy = (0.5 - (m.top + m.height / 2 - v.top) / v.height) * 16, r = (m.width / 2 / v.width) * 9;
+    o.evaluate(1, { tags: true, bokeh: true, star: true, streaks: false, grid: false, dust: true, density: 1.6, size: 1, react: 1, seed: 7, zone: { on: P.zoneOn, x: P.zoneX, y: P.zoneY, r: P.zoneR, prot: P.zoneProt } });
+    let inside = 0, outside = 0; for (const k of ['tag', 'disc', 'ring', 'dust']) { const L = o.L[k], ar = L.a.aPos.array; for (let i = 0; i < L.n; i++) { const d = Math.hypot(ar[i * 3] - cx, ar[i * 3 + 1] - cy); if (d < r * 0.8) inside++; else outside++; } }
+    return { cx: +cx.toFixed(2), cy: +cy.toFixed(2), r: +r.toFixed(2), inside, outside, expect: { cx: P.zoneX * 4.5, cy: P.zoneY * 8, r: P.zoneR * 4.5 } }; });
+  ok('Zona libre: el círculo dibujado coincide con la zona protegida y dentro de él no queda ningún efecto visible', zr.outside > 10 && zr.inside === 0 && Math.abs(zr.r - zr.expect.r) < 0.15 && Math.abs(zr.cx - zr.expect.cx) < 0.15 && Math.abs(zr.cy - zr.expect.cy) < 0.15, JSON.stringify(zr));
+  await page.click('#ph-zone'); await set('photo.zoneProt', 0.75);
   const det = await V(() => { const v = window.__vj, o = v.ov, P = { tags: true, bokeh: true, star: true, streaks: true, grid: true, dust: true, density: 1, size: 1, react: 1, seed: 7, zone: { on: false, x: 0, y: 0, r: 0.3, prot: 0.7 } };
     const snap = () => Array.from(o.L.tag.a.aPos.array.slice(0, 60)).concat(Array.from(o.L.disc.a.aPos.array.slice(0, 30)), Array.from(o.L.star.a.aPos.array.slice(0, 3)));
     o.evaluate(1.0, P); const a = snap(); o.evaluate(0.4, P); o.evaluate(2.2, P); o.evaluate(1.0, P); const b = snap(); return a.length > 0 && a.every((x, i) => x === b[i]); });
@@ -390,14 +397,17 @@ await page.click('#shock-modes button[data-m="0"]');
   const ctl = new Set(); await V(() => { const v = window.__vj; v.state.photo.density = 1; v.state.photo.size = 1; v.state.photo.react = 1; v.ov.clear(); v.ov.energy = 0.7; v.ov.slow = 0.41; v.ov.fast = 0.41; v.ov.onKick(0, 0.9, { tags: true, style: 2 }); v.setT(0.3); }); await frames(2); const cb = await shot(); ctl.add(cb);
   for (const [k, vv] of [['density', 0.3], ['size', 1.6], ['react', 0]]) { await V(([kk, x]) => { window.__vj.state.photo[kk] = x; }, [k, vv]); await frames(2); ctl.add(await shot()); await V(([kk]) => { window.__vj.state.photo[kk] = 1; }, [k]); }
   ok('Densidad, tamaño y reacción al ritmo cambian la imagen', ctl.size === 4, `${ctl.size}/4`);
-  // coordinación con la música: ruido rosa muy bajo 0–10 s y fuerte 10–20 s (los tonos puros saturan el analizador)
+  // coordinación con la música: ruido rosa 0–10 s a −18 dB (como el hueco del vídeo de referencia) y a plena fuerza 10–20 s
   const dyn = path.join(out, 'dinamica.mp3');
-  spawnSync(FFMPEG, ['-y', '-f', 'lavfi', '-i', 'anoisesrc=d=20:c=pink:a=0.5', '-f', 'lavfi', '-i', 'sine=f=55:d=20', '-filter_complex', "[1]tremolo=f=2:d=0.95,volume=0.25[k];[0][k]amix=inputs=2:normalize=0,volume='if(lt(t,10),0.04,1)':eval=frame", '-c:a', 'libmp3lame', '-b:a', '128k', dyn], { encoding: 'utf8' });
+  spawnSync(FFMPEG, ['-y', '-f', 'lavfi', '-i', 'anoisesrc=d=20:c=pink:a=0.5', '-f', 'lavfi', '-i', 'sine=f=55:d=20', '-filter_complex', "[1]tremolo=f=2:d=0.95,volume=0.25[k];[0][k]amix=inputs=2:normalize=0,volume='if(lt(t,10),0.12,1)':eval=frame", '-c:a', 'libmp3lame', '-b:a', '128k', dyn], { encoding: 'utf8' });
   await V(() => window.__vj.selectTab('audio')); await page.setInputFiles('#audio-file', dyn); await sleep(1500); await V(() => { window.__vj.freeze = false; });
   await V(() => { const v = window.__vj; v.freeze = false; v.state.photo.density = 1; v.state.photo.size = 1; v.state.photo.react = 1; v.ov.clear(); v.audio.seek(1); v.audio.play(); });
   await sleep(6500); const q = await V(() => ({ e: window.__vj.ov.energy, d: window.__vj.ov.debug(), k: window.__vj.ov.kickCount }));
   await V(() => { window.__vj.audio.seek(12); }); await sleep(6500); const l = await V(() => ({ e: window.__vj.ov.energy, d: window.__vj.ov.debug(), k: window.__vj.ov.kickCount }));
   await V(() => window.__vj.audio.pause());
+  // «drop»: se reproduce de 7 s a 13 s (tramo tranquilo → fuerte)
+  await V(() => { const v = window.__vj; v.ov.drops = 0; v.ov.lastDrop = -99; v.ov.slow = 0; v.ov.fast = 0; v.audio.seek(7); v.audio.play(); }); await sleep(7000); const drops = await V(() => window.__vj.ov.drops); await V(() => window.__vj.audio.pause());
+  ok('Detección de «drop»: la subida brusca tras un tramo tranquilo lanza una ráfaga especial', drops >= 1, `${drops} drops`);
   const cnt = (x) => x.d.discs + x.d.rings + x.d.dust;
   console.log(`INFO  tramo tranquilo: energía ${q.e.toFixed(2)}, bokeh+polvo ${cnt(q)}, opacidad ${q.d.alpha} · tramo fuerte: energía ${l.e.toFixed(2)}, bokeh+polvo ${cnt(l)}, opacidad ${l.d.alpha}`);
   ok('Coordinación: en el tramo fuerte hay más energía y más efectos que en el tranquilo', l.e > q.e * 1.4 && cnt(l) > cnt(q) && l.d.alpha > q.d.alpha * 1.3, `energía ${q.e.toFixed(2)}→${l.e.toFixed(2)} · partículas ${cnt(q)}→${cnt(l)}`);
@@ -421,6 +431,8 @@ await page.click('#shock-modes button[data-m="0"]');
   const fp2 = await exportFrom(2);
   if (fp2) { const ff = (t) => createHash('md5').update(spawnSync(FFMPEG, ['-v', 'error', '-ss', String(t), '-i', fp2, '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'], { maxBuffer: 3e7 }).stdout).digest('hex');
     const hh = new Set([ff(0.5), ff(1.2), ff(2.0), ff(2.6)]); const dd = parseFloat(probe(fp2).format.duration);
+    const vv = probe(fp2).streams.find((s) => s.codec_type === 'video'); const fps2 = parseInt(vv.nb_read_frames) / dd;
+    ok('Exportación con foto y efectos: ≥ 22 fps efectivos (30 pedidos)', fps2 >= 22, `${fps2.toFixed(1)} fps`);
     ok('Exportación con foto y efectos: el vídeo se mueve (fotogramas distintos) y dura ≈ 3 s', hh.size >= 3 && Math.abs(dd - 3) < 0.9, `${hh.size}/4 distintos · ${dd.toFixed(2)} s`); }
   await V(() => { window.__vj.state.photo.on = false; window.__vj.state.photo.source = 'scene'; });
 }
